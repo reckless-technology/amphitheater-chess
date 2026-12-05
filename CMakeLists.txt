@@ -65,14 +65,17 @@ if(AMPHITHEATER_ASAN)
     endif()
 endif()
 
-# The strict warning set on every compiler, for the host's own targets. Not errors: a new compiler must not break the
-# build; the code is kept warning-free on gcc, clang and MSVC, and CI's logs are the check. clang-cl reads -Wall as
-# clang's -Weverything, so it takes MSVC's /W4 (clang's -Wall -Wextra) as cl does.
+# The strict warning set on every compiler, for the host's own targets, and every warning an error: the code is kept
+# warning-free on gcc, clang, MSVC and clang-cl, and a warning that appears is fixed at its source, not tolerated. The
+# set is on this target and not on CMAKE_CXX_FLAGS because third-party code keeps its own flags. clang-cl reads -Wall
+# as clang's -Weverything, so it takes MSVC's /W4 (clang's -Wall -Wextra) as cl does. The MSVC level is these flags
+# alone, so moving it (to /Wall, say) is a change to this one line.
+set(AMPHITHEATER_MSVC_WARNING_FLAGS /W4 /WX /permissive-)
 add_library(amphitheater_warnings INTERFACE)
 if(AMPHITHEATER_MSVC_FRONTEND)
-    target_compile_options(amphitheater_warnings INTERFACE /W4 /permissive-)
+    target_compile_options(amphitheater_warnings INTERFACE ${AMPHITHEATER_MSVC_WARNING_FLAGS})
 else()
-    target_compile_options(amphitheater_warnings INTERFACE -Wall -Wextra -Wpedantic)
+    target_compile_options(amphitheater_warnings INTERFACE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
 # Coverage of the host's own code alone: the flags ride on amphitheater_warnings, which every target of the host links
