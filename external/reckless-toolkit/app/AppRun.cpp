@@ -118,6 +118,12 @@ int RunApp(AppPlatform &platform, view::View &root, gfx::PointI minimum, const A
         std::fprintf(stderr, "%s: no window to draw in - no display, or none Skia can draw on\n", name.c_str());
         return 1;
     }
+    // A launch check proves the window draws, on a machine whose display may be asleep or not lit: a window nobody can
+    // see is otherwise given no frames (docs/window/hidden-windows.md).
+    if (options.is_smoke)
+    {
+        child->SetDrawsWhileHidden(true);
+    }
     child->TakeDropsFor(window->Handle());
     if (hooks.has_menu_bar)
     {
@@ -144,7 +150,12 @@ int RunApp(AppPlatform &platform, view::View &root, gfx::PointI minimum, const A
 
     int  drawn       = 0;
     bool is_quitting = false;
+    bool has_ended   = false;
     child->SetFrameCallback([&, steps = view::FrameSteps{}]() mutable {
+        if (has_ended)
+        {
+            return; // the app has ended, inside a terminate request that ends the process: it draws nothing more
+        }
         const double seconds = steps.Next();
         if (hooks.on_frame)
         {
@@ -157,6 +168,14 @@ int RunApp(AppPlatform &platform, view::View &root, gfx::PointI minimum, const A
         }
     });
     platform.SetQuitHandler([&platform] { platform.Quit(); });
+    if (hooks.on_session_end)
+    {
+        platform.SetSessionEndHandler(hooks.on_session_end);
+    }
+    if (hooks.on_session_query)
+    {
+        platform.SetSessionQueryHandler(hooks.on_session_query);
+    }
     // Files the system opens: handed over from here, once the window exists and just before the loop runs, so a
     // document that started the program reaches a product that has its window, never one that has none. An empty
     // callback sets nothing, and a platform with no such event ignores it.
@@ -173,13 +192,29 @@ int RunApp(AppPlatform &platform, view::View &root, gfx::PointI minimum, const A
         }
     });
 
+    // The app's ending, once whichever way it comes: after the loop has returned, or from the platform where the
+    // system ends the process without the loop returning - macOS's terminate request, answered inside AppKit's own
+    // loop, and Windows' session end for an app with no session-end hook (AppPlatform::SetEndHandler).
+    const auto end = [&] {
+        if (has_ended)
+        {
+            return;
+        }
+        has_ended = true;
+        if (hooks.on_end)
+        {
+            hooks.on_end(window ? std::optional<std::pair<int, int>>(window->Position()) : std::nullopt);
+        }
+    };
+    platform.SetEndHandler(end);
+
     const int code = platform.Run();
-    if (hooks.on_end)
-    {
-        hooks.on_end(window ? std::optional<std::pair<int, int>>(window->Position()) : std::nullopt);
-    }
+    end();
+    platform.SetEndHandler(nullptr);
     child->SetFrameCallback(nullptr);
     platform.SetQuitHandler(nullptr);
+    platform.SetSessionEndHandler(nullptr);
+    platform.SetSessionQueryHandler(nullptr);
     if (hooks.on_open_files)
     {
         platform.SetOpenFilesHandler(nullptr); // the product's callback does not outlive the loop
@@ -189,8 +224,11 @@ int RunApp(AppPlatform &platform, view::View &root, gfx::PointI minimum, const A
     if (options.is_smoke)
     {
         std::printf("%s: the window drew %d of %d frames\n", name.c_str(), drawn, options.smoke_frames);
+        platform.FinishQuitFromOutside();
         return code != 0 ? code : (drawn >= options.smoke_frames ? 0 : 3);
     }
+    // The app's ending has run: a terminate request still owed its reply, if any, may now end the process.
+    platform.FinishQuitFromOutside();
     return code;
 }
 } // namespace reckless::app

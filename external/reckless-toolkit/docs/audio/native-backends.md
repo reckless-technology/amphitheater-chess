@@ -227,8 +227,9 @@ on this machine, identical - and also finds a name whose client and port numbers
 do when it is plugged in again. A Linux build without ALSA's headers has no MIDI inputs at all, as it has no audio
 devices.
 
-Nothing above the seam has to change: `AudioDevice.h`'s `AudioSystem` (nine pure virtuals) and `MidiSystem` (four)
-were already written against no library, and no test names a back end.
+Nothing above the seam has to change: `AudioDevice.h`'s `AudioSystem` (nine pure virtuals) and `MidiSystem` (four
+then, seven since it sends as well: "MIDI output" below) were already written against no library, and no test names a
+back end.
 
 ## The latency, each side apart
 
@@ -327,6 +328,43 @@ joins its workers after `Open()` and lets them leave before `Close()`.
 | ASIO | the driver's own thread, the driver's business | MMCSS `"Pro Audio"` as WASAPI's, on our threads |
 | CoreAudio | the HAL's IOProc thread, in the device's audio workgroup | the device's workgroup joined (`kAudioDevicePropertyIOThreadOSWorkgroup`, macOS 11, then `os_workgroup_join`; left with `os_workgroup_leave`), after a time-constraint policy whose period is the stream's block, as Apple's "Understanding Audio Workgroups" says for parallel realtime threads. Without the workgroup Apple silicon schedules a helper on an efficiency core |
 
+### Two levels
+
+A thread asks for one of two levels (`RealtimeThreadLevel`, `audio/RealtimeThread.h`), through
+`AudioSystem::JoinAudioThreadAt(level, membership)` or `RealtimeThreadScope(system, level)`: the stream thread's own
+(`kStreamThread`, what `JoinAudioThread` has always given), or one step above it (`kAboveStreamThread`) for a thread
+that must not wait on the callback, on the workers beside it, or on any other thread at the stream's priority - a
+thread that runs those workers. The default `JoinAudioThreadAt` answers the stream's level through `JoinAudioThread`,
+so a system that overrides only that one is unchanged, and refuses the level above.
+
+| API | The stream's level | The level above |
+|---|---|---|
+| ALSA | `SCHED_RR` 70 (`kStreamThreadPriority`) | `SCHED_RR` 71 (`kAboveStreamThreadStep`, one): the least that is ahead of the stream thread and its workers, so nothing between 72 and 99 - a sound server's own thread (PipeWire's data loop is 88 by default), the kernel's at 99 - is passed. Refused with `RLIMIT_RTPRIO` named where the limit is 70 |
+| JACK | the server's client priority | the client priority + 1, where `jack_client_max_real_time_priority` allows a client that high (it keeps clients below the server's thread); refused, saying both numbers, where it does not |
+| Windows Audio, ASIO | MMCSS `"Pro Audio"` at its normal priority, or time-critical where MMCSS refuses | MMCSS `"Pro Audio"` at `AVRT_PRIORITY_HIGH` (`AvSetMmThreadPriority`); refused where MMCSS refuses, since nothing outside the realtime priority class is above time-critical. On ASIO "above" is above the threads joined at the stream's level - the driver's own thread is the driver's - and the result says so |
+| CoreAudio | the workgroup and a time-constraint policy of one block | refused: the time-constraint threads are scheduled by their deadlines, and the toolkit asks for no priority among them |
+
+### A thread with no device
+
+An app that paces a simulated or offline device in real time - for a measurement or a test - gives that thread the
+standing a real stream's callback thread has with `RealtimeThreadScope(PacedStream{rate, block}, level)`
+(`JoinPacedAudioThread`, in the `reckless_audio_realtime` library, which `reckless_audio_devices` links): Linux's
+round-robin at 70 (or 71), Windows' Pro Audio class (or its high priority), macOS's time-constraint policy of one block
+of the stream (no workgroup: only a device has one; the level above refused as on CoreAudio). It is made from the same
+headers the back ends' joins use (`audio/linux/RealtimeScheduling.h`, `audio/win/MmcssThread.h`,
+`audio/mac/TimeConstraintThread.h`), so a paced thread is given what a worker on a real stream is, and refused in the
+same words.
+
+### The stream thread's hook
+
+`AudioCallback::StreamThreadStarted()` runs once per `Start`, on the thread that is about to run the blocks, before the
+first `Process` of that Start - for a callback to set that thread up outside any block (a pin to a reserved core with
+`core/CpuTopology.h`, say), so the first `Process` allocates and asks the kernel for nothing a later one does not. Its
+default does nothing. Where the toolkit owns the thread - ALSA, Windows Audio, the offline device - it runs after the
+thread has its standing and before the device starts, so in no block's deadline, and `Start` returns after it. Where
+the server, the driver or the HAL owns the thread - JACK, ASIO, CoreAudio - the toolkit first sees it in its first
+cycle, so the hook runs there, just ahead of the first `Process`, and shares that cycle's deadline.
+
 What it does **not** do, deliberately: start a workgroup interval (the HAL's thread owns the cycle), lock memory, or
 touch a thread it was not called on. The time-constraint policy's computation is half the period, within the whole
 period, preemptible; what the HAL's own thread has is not published, so that is a choice to be measured against a real
@@ -334,6 +372,44 @@ Mac (see the pull request that added this).
 
 The machine's cores - which logical processors share a core, which are performance and which efficiency - and the
 pinning of the calling thread to one are in `core/CpuTopology.h`, documented in [../core/cpu-topology.md](../core/cpu-topology.md).
+
+## MIDI output
+
+Decided and built on 2026-11-28 (issue #102): `MidiSystem` sends as well as receives, on all three platforms.
+
+**The interface** (`audio/AudioDevice.h`). `Outputs()` lists the outputs by name, as `Inputs()` lists the inputs, and
+`OpenOutput(name, port)` opens one as a port number from 0 to `kMidiOutputPorts - 1` (63), finding the name as `Open`
+finds an input's; several are open at once. `Send(port, time_nanoseconds, bytes, size)` queues one message to leave
+at that time on `NowNanoseconds()`'s clock, or at once if the time has passed, and returns false when the port is not
+open, its queue is full, or the message is not one whole channel message, song position pointer (`0xF2`, two data
+bytes) or system real-time message of the length its status asks (`IsSendableMidiMessage`). **System exclusive is not
+sent**, nor running status, nor the system common messages other than song position. `CloseAll()` closes the outputs too, and nothing is sent after it returns: what was queued and not yet sent
+is dropped, what a back end had handed its platform ahead of the time with it, and the sender has stopped. `Send` is
+for any thread, an audio callback among them, and for several at once on one port; the rest is the owner's thread's. A
+device that goes away is not reported, as it is not for an input.
+
+**The queue** (`audio/MidiOutputQueue.h`): one per open output, bounded at 4,096 messages
+(`kMidiOutputQueueCapacity`), many producers and one consumer, fixed-size messages (a time, three bytes, a length).
+**A producer is wait-free**: a reservation counter apart from the ticket counter means one that finds the queue full
+gives its reservation back without taking a ticket - so the consumer never meets a hole - and one that reserves always
+finds its ticket's slot already free, so it never waits for the consumer. A slot's sequence number is published only
+after its message is written, so the consumer never reads a half-written one. The header carries both arguments. Send
+finds a port's queue in a fixed table (`audio/MidiOutputPorts.h`) whose epoch and two counters let `CloseAll` withdraw
+a queue and know no `Send` still holds it, with no lock on `Send`'s side: a `Send` racing a close returns false or has
+its message dropped, and never touches a closed output.
+
+**The sender** (`audio/MidiOutputSender.h`): one ordinary thread per system, never a realtime one, serving every open
+output. It moves each queue into that output's schedule - a heap on its own memory, earliest first and ties in the order
+queued, so two messages one thread sent for one time leave in the order it sent them - and hands each message on when
+it is due, or a lead ahead where the platform schedules by time. A `Send` cannot wake it (that would be a system call),
+so it looks at its queues at least every millisecond (`kMidiSenderPollNanoseconds`): a message sent for a time already
+past, or nearer than the lead, leaves up to that much late.
+
+| Platform | How a message leaves | Its timing |
+|---|---|---|
+| Linux | The ALSA sequencer: a port of ours on a client of its own, subscribed to by the output, with a sequencer queue of its own. The sender hands each message on 20 ms ahead, scheduled on that queue in real time, and **the kernel's timer sends it**. The queue's zero is measured against the steady clock once, at the open; its timer ticks at 4 kHz. Closing frees the queue and every event on it. | Measured through the sequencer's own loop on an x86-64 desktop (Linux 7.0, the high-resolution timer), 2026-11-28, 30 runs of 32 stamped messages: a median of 215 us after its time, at worst 369 us; one sent for a time past, at worst 1.33 ms. The two clocks moved 0.7 to 2.6 us apart over a minute. At the sequencer's default 1 kHz tick a message left up to a millisecond late, which is why the queue's timer is set finer. |
+| macOS | CoreMIDI: an output port of ours to the destination. The sender hands each message on 20 ms ahead as one Universal MIDI Packet on MIDI 1.0's protocol (`MIDISendEventList`), stamped with its time in host ticks, and **CoreMIDI's scheduler sends it**. The steady clock and `mach_absolute_time` are read together at each message and only the distance between them is converted (`coremidi::HostTimeAt`). Two messages of one time are stamped a host tick apart, in the order they were sent, because CoreMIDI orders packets of one stamp in an order of its own (the suite saw a note off put before a note on sent ahead of it). Closing unschedules what was handed on (`MIDIFlushOutput`) before the port goes. | On a hosted macOS runner, Apple silicon, 2026-11-28, to a virtual destination of the suite's own (`MidiOutputs.LeaveThroughCoreMidi...`): each of 27 stamped messages left 39 to 151 µs after its time in the first run; in the second, the median 95 µs, the latest 7.9 ms (the one sent for a time past) and two more over the millisecond, and 8 messages read after the close - the virtual machine's clock reads and wakes, not the sender's (it is stopped before the flush). So a hosted run, whose CoreAudio device is the virtual machine's (`TestDevice::is_scheduler_timed`), is held to the median within a millisecond and each message within 50 ms, and to the close only when the test closed in time, counting a message as after it only 50 ms on; real hardware is held to the millisecond for every message and to nothing after the close. |
+| Windows | WinMM, whose short messages carry no time: **the sender sleeps until each message is due** on a high-resolution waitable timer (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`), or on an ordinary one with the multimedia timer's period held at a millisecond while an output is open, and sends it then (`midiOutShortMsg`). Closing closes WinMM's handle and sends no note off. | Not yet measured: no CI runner has a MIDI output to send to, so only the arithmetic and the refusals are tested there. |
 
 ## Why neither library
 
@@ -365,6 +441,31 @@ in a callback is allocation and locks, and the suite already holds the callback 
 
 Roughly three thousand new lines in all. The device suite is the oracle at every step: it drives only `AudioSystem`,
 and asserts first-callback latency, the rate within 3 %, no xruns, the longest callback and no allocations.
+
+## The device reservation (ALSA)
+
+A product that sets `StreamRequest::reservation_application_name` has the ALSA back end take the freedesktop device
+reservation (`org.freedesktop.ReserveDevice1`) for each card the stream opens, before the first `snd_pcm_open`, and give
+it back after the last `snd_pcm_close`: PipeWire's session manager answers and lets go of the card, which is the only
+way to open a card the desktop is playing through. It is off unless asked, at the greatest priority (a holder asked
+yields; one asking later is refused), libdbus is loaded by name at run time (`DBusLoader.cpp`, no link and no header),
+and no bus, no library or no answer leaves the open as it always was. `StreamFormat::reserved_from` names the holder
+that yielded. [device-reservation.md](device-reservation.md) is the design, with the decisions, the sentences and what
+was measured.
+
+## A device in use is listed, as busy
+
+ALSA's `Devices()` used to drop a PCM that would not open ("in use since before the program started"), so a card the
+desktop was playing through, or a second program held, vanished from a settings card. It is listed now:
+`DeviceInfo::is_busy` is read fresh at every listing from the card's control interface (no substream available, nothing
+opened), false for a PCM this process has open itself, and the channels come from the driver's largest declared channel
+map, else the running substream's `hw_params`; the rates are left empty, which a listing reads as "takes any".
+`busy_holder` is the holder's reservation `ApplicationName` where the holder of the card's reservation is the process that
+has the PCM open ("Jack audio server"), else that process's name from `/proc` ("pipewire"). A busy device is still a
+choice: `is_busy` describes and disables nothing. A listing only reads - it never takes a reservation - but it asks the
+session bus (one read-only connection, three questions) for the holder's name, and only for a device that is busy.
+When a reserved open succeeds on a device that was listed busy, the device is probed in full and the cache takes its real
+channels and rates.
 
 ## Adding a back end
 
@@ -399,5 +500,5 @@ settings file reads as "Windows Audio" (`AudioSettings.h`), and asking for it by
 
 ## Open, not yet decided
 
-- Whether MIDI keeps to input only. `MidiSystem` has no outputs, and the suite has a `sequence` plugin that might
-  one day want them; adding them later changes the interface and all three implementations.
+- Nothing at present. Whether MIDI kept to input only was decided on 2026-11-28: it does not ("MIDI output",
+  above).

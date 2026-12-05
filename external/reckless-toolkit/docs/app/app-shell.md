@@ -56,6 +56,44 @@ runs the loop until the window is closed or the app is quit, calls `on_end` with
 it. A smoke run prints the name and the version, quits once the window has drawn its frames (thirty unless the count
 says) and returns 3 where it drew fewer - none in twenty seconds means no display; 1 is no window at all.
 
+### Ending the program: quit, terminate and session end
+
+Every end runs the app's own ending, `on_end`, **once**, and the process leaves **after** it: that is where an app
+**closes and saves what it keeps**. The close button and the app's Quit command end the loop, and `RunApp` calls
+`on_end` as it returns. Two requests come from outside the windows, and on both the process may end **without the
+loop ever returning**, so the platform runs the ending itself first (`AppPlatform::SetEndHandler`, which `RunApp` sets
+to its once-only ending; a platform that wraps another must forward it). Nothing after `RunApp` returns is certain to
+run.
+
+- **macOS's terminate request** (the app menu's Quit, Cmd+Q, the Dock's quit Apple event, a logout or restart, and a
+  termination signal - SIGTERM, SIGINT, SIGHUP - which the platform turns into the same request) runs the quit handler
+  `RunApp` installs. AppKit is inside `-terminate:` then, and whatever it is answered it never lets `[NSApp run]`
+  return: `NSTerminateNow` ends the process as the delegate returns, and `NSTerminateLater` makes it wait in a nested
+  loop of its own (`NSModalPanelRunLoopMode`) for `replyToApplicationShouldTerminate:` and end the process from there.
+  So **if the handler agreed** (it called `Quit`), the app's ending runs inside the request and the answer is
+  `NSTerminateNow`. If it declined with nothing to wait for, the answer is `NSTerminateCancel`, the app's no. **An app
+  that asks the person a question instead** (an unsaved-changes card) calls `AppPlatform::HoldQuitFromOutside` inside
+  its quit handler: the answer is `NSTerminateLater`, so a logout, restart or shutdown waits on the card as it does on
+  any app's. The person's answer settles it, once: Save or Don't Save calls `Quit`, and once that call has returned -
+  in AppKit's nested loop - the app's ending runs and then the yes; Cancel calls `DeclineQuitFromOutside`, the no, with
+  the program still running. The answers are `app/TerminateRequest.h`, which has no AppKit in it, so the fake platform
+  gives the same ones (`TerminateReply`, and `HasProcessEnded` once a yes would have ended the process), and
+  `tests/test_app_terminate_mac.mm` holds them on the real AppKit in a child process. Two earlier answers were wrong:
+  `NSTerminateNow` with the ending left to run after the loop ended the process before it ran, and `NSTerminateLater`
+  with `Quit` stopping the loop and the yes after the loop (`FinishQuitFromOutside`) hung for ever, the loop never
+  returning to read its stop.
+- **Windows' session end.** At `WM_QUERYENDSESSION` the platform asks `AppRunHooks::on_session_query`: a reason
+  ("Unsaved changes in Song") means the app began asking the person, and the platform holds the end with Windows' own
+  `ShutdownBlockReasonCreate` and answers FALSE; empty lets it end. The card's answer ends the app (`Quit`, an ordinary
+  end of the loop, since nothing waits on a reply) or takes the reason away (`DeclineQuitFromOutside`). If Windows ends
+  the session anyway (`WM_ENDSESSION`, a forced end) the process may end the moment it is answered, so
+  `on_session_end` runs the app's ending synchronously and asks nothing; without it the quit handler runs and then
+  `on_end`, there and then. An app whose project is modified should write its autosave in `on_session_end` and leave
+  the project and its open marker alone.
+
+A termination signal on Linux runs the quit handler from the loop, and the loop ends as it does for the close button.
+A process killed (SIGKILL) or crashed runs none of this, which is what an app's "open" marker is for.
+
 ### Documents the system opens: `AppRunHooks::on_open_files`
 
 A product that registers a document type asks to be told what the system opens in it:

@@ -29,6 +29,7 @@
 #include "AppPlatform.h"
 #include "SkiaCanvas.h"
 #include "WindowPlace.h"
+#include "win/VirtualKeyShortcut.h"
 
 // windows.h last: it defines macros (min, max, CreateWindow) that would reach into the headers above.
 #ifndef NOMINMAX
@@ -90,85 +91,19 @@ constexpr UINT kFirstCommand = 1000;
     digits by their character, the function keys and the editing and moving keys by name, and any other key that
     types a character by the character it types unshifted (MapVirtualKey); a dead key, or a key that types nothing,
     names none.
-    @param vk  the virtual-key code, a key-down message's wparam
-    @return    the key pressed, as the shortcuts match it; empty for a key that names none */
-Shortcut StrokeOf(WPARAM vk)
+    The numeric keypad's keys are named as the keypad's, and Insert (NameKeypadOrInsert); a keypad digit stays the
+    character it always was, with `keypad` set beside.
+    @param vk           the virtual-key code, a key-down message's wparam
+    @param is_extended  the message's extended-key flag (lparam bit 24), which tells the keypad's Enter from Return
+    @return             the key pressed, as the shortcuts match it; empty for a key that names none */
+Shortcut StrokeOf(WPARAM vk, bool is_extended)
 {
-    Shortcut stroke;
-    stroke.primary = GetKeyState(VK_CONTROL) < 0;
-    stroke.shift   = GetKeyState(VK_SHIFT) < 0;
-    stroke.alt     = GetKeyState(VK_MENU) < 0;
-    if (vk >= 'A' && vk <= 'Z')
-    {
-        stroke.key       = ShortcutKey::kCharacter;
-        stroke.character = static_cast<char32_t>(U'a' + (vk - 'A'));
-        return stroke;
-    }
-    if (vk >= '0' && vk <= '9')
-    {
-        stroke.key       = ShortcutKey::kCharacter;
-        stroke.character = static_cast<char32_t>(U'0' + (vk - '0'));
-        return stroke;
-    }
-    if (vk >= VK_F1 && vk <= VK_F12)
-    {
-        stroke.key = static_cast<ShortcutKey>(static_cast<int>(ShortcutKey::kF1) + static_cast<int>(vk - VK_F1));
-        return stroke;
-    }
-    switch (vk)
-    {
-    case VK_ESCAPE:
-        stroke.key = ShortcutKey::kEscape;
-        return stroke;
-    case VK_RETURN:
-        stroke.key = ShortcutKey::kReturn;
-        return stroke;
-    case VK_TAB:
-        stroke.key = ShortcutKey::kTab;
-        return stroke;
-    case VK_SPACE:
-        stroke.key = ShortcutKey::kSpace;
-        return stroke;
-    case VK_BACK:
-        stroke.key = ShortcutKey::kBackspace;
-        return stroke;
-    case VK_DELETE:
-        stroke.key = ShortcutKey::kDelete;
-        return stroke;
-    case VK_LEFT:
-        stroke.key = ShortcutKey::kLeft;
-        return stroke;
-    case VK_RIGHT:
-        stroke.key = ShortcutKey::kRight;
-        return stroke;
-    case VK_UP:
-        stroke.key = ShortcutKey::kUp;
-        return stroke;
-    case VK_DOWN:
-        stroke.key = ShortcutKey::kDown;
-        return stroke;
-    case VK_HOME:
-        stroke.key = ShortcutKey::kHome;
-        return stroke;
-    case VK_END:
-        stroke.key = ShortcutKey::kEnd;
-        return stroke;
-    case VK_PRIOR:
-        stroke.key = ShortcutKey::kPageUp;
-        return stroke;
-    case VK_NEXT:
-        stroke.key = ShortcutKey::kPageDown;
-        return stroke;
-    default:
-        break;
-    }
-    const UINT typed = MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_CHAR);
-    if ((typed & 0x80000000u) == 0 && typed >= 32) // the top bit marks a dead key
-    {
-        stroke.key       = ShortcutKey::kCharacter;
-        stroke.character = Shortcut::Lowered(static_cast<char32_t>(typed));
-    }
-    return stroke;
+    Shortcut modifiers;
+    modifiers.primary = GetKeyState(VK_CONTROL) < 0;
+    modifiers.shift   = GetKeyState(VK_SHIFT) < 0;
+    modifiers.alt     = GetKeyState(VK_MENU) < 0;
+    return VirtualKeyStroke(static_cast<unsigned>(vk), is_extended,
+                            MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_CHAR), modifiers);
 }
 
 /** Whether a key types a character - a character key, or the space bar - whose WM_CHAR follows its key down.
@@ -176,6 +111,10 @@ Shortcut StrokeOf(WPARAM vk)
     @return        true for a key that types */
 bool TypesCharacter(const Shortcut &stroke) noexcept
 {
+    if (stroke.navigation != ShortcutKey::kNone)
+    {
+        return false; // a keypad key with Num Lock off moves: no character follows
+    }
     return stroke.key == ShortcutKey::kCharacter || stroke.key == ShortcutKey::kSpace;
 }
 
@@ -441,6 +380,8 @@ LRESULT CALLBACK MessageProcedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM
 struct WindowHooks
 {
     std::function<void()> session_ending; ///< the app's ending, run when the session ends (WM_ENDSESSION)
+    /** Asked at WM_QUERYENDSESSION with the window: true lets the session end, false holds it (a reason was given). */
+    std::function<bool(HWND)> session_query;
     /** A key no view took offered to the menu bar's shortcuts: true when it was one. */
     std::function<bool(const Shortcut &)> shortcut;
     std::function<void(int command)>      command;       ///< a menu bar item chosen: its command number
@@ -460,10 +401,11 @@ class WinWindow final : public AppWindow
     WinWindow(const WindowOptions &options, WindowHooks hooks)
         : closing_(options.closing), rescaled_(options.rescaled), constrain_(options.constrain),
           resized_(options.resized), resized_in_units_(options.resized_in_units),
-          full_screen_changed_(options.full_screen_changed), session_ending_(std::move(hooks.session_ending)),
+          session_ending_(std::move(hooks.session_ending)), session_query_(std::move(hooks.session_query)),
           shortcut_(std::move(hooks.shortcut)), command_(std::move(hooks.command)), gone_(std::move(hooks.gone)),
           dialog_(options.dialog), design_width_(options.width), design_height_(options.height),
           style_(StyleOf(options)), ex_style_(ExStyleOf(options)), has_menu_(hooks.menu != nullptr),
+          full_screen_changed_(options.full_screen_changed),
           may_go_full_screen_(options.may_go_full_screen && !options.dialog)
     {
         HWND owner = nullptr;
@@ -805,7 +747,7 @@ class WinWindow final : public AppWindow
             return 0; // the owner destroys the window when it is done with it
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
-            if (KeyDown(wparam))
+            if (KeyDown(wparam, lparam))
             {
                 return 0;
             }
@@ -817,7 +759,7 @@ class WinWindow final : public AppWindow
             }
             break;
         case window::win::kHandedKeyDown:
-            return KeyDown(wparam) ? 1 : 0; // from the child window, which keeps the key where this answers 0
+            return KeyDown(wparam, lparam) ? 1 : 0; // from the child window, which keeps the key where this answers 0
         case window::win::kHandedChar:
             return Character(wparam, lparam) ? 1 : 0;
         case WM_COMMAND:
@@ -949,7 +891,13 @@ class WinWindow final : public AppWindow
             }
             break;
         case WM_QUERYENDSESSION:
-            return TRUE; // the app saves what it keeps when the session does end
+            // The app may hold the end with a reason Windows shows and a card of its own; FALSE is Windows' own way of
+            // letting an app ask. With no query set the session may end, and the app writes what it keeps at the end.
+            if (session_query_ && !session_query_(hwnd_))
+            {
+                return FALSE;
+            }
+            return TRUE;
         case WM_ENDSESSION:
             // A log off, a shut down, an update's restart: sent to the top-level windows alone, and the process may
             // end as soon as it is answered, so the app writes what it keeps before it returns.
@@ -986,9 +934,10 @@ class WinWindow final : public AppWindow
     /** A key down for this window, its own or handed on by the child window in it: Escape closing a dialog, else the
         key offered to the shortcuts - but a key that types, with neither Ctrl nor Alt, waits for its character
         (Character), which the views may take first.
-        @param vk  the virtual-key code
-        @return    true when the key was used */
-    bool KeyDown(WPARAM vk)
+        @param vk      the virtual-key code
+        @param lparam  the message's flags, the extended-key flag in bit 24
+        @return        true when the key was used */
+    bool KeyDown(WPARAM vk, LPARAM lparam)
     {
         if (dialog_ && vk == VK_ESCAPE && GetKeyState(VK_MENU) >= 0)
         {
@@ -999,8 +948,10 @@ class WinWindow final : public AppWindow
         {
             return false;
         }
-        const Shortcut stroke = StrokeOf(vk);
-        is_alt_key_used_      = false;
+        const bool     is_extended = (lparam & (1 << 24)) != 0;
+        const Shortcut stroke      = StrokeOf(vk, is_extended);
+        pending_keypad_            = stroke.keypad ? stroke : Shortcut{};
+        is_alt_key_used_           = false;
         if (stroke.empty() || (TypesCharacter(stroke) && !stroke.primary && !stroke.alt))
         {
             return false;
@@ -1103,8 +1054,16 @@ class WinWindow final : public AppWindow
         {
             return false;
         }
-        const UINT     scan   = static_cast<UINT>((lparam >> 16) & 0xFF);
-        const Shortcut stroke = StrokeOf(MapVirtualKeyW(scan, MAPVK_VSC_TO_VK));
+        const UINT scan = static_cast<UINT>((lparam >> 16) & 0xFF);
+        // A keypad key's own identity is the key down's, kept for its character: the scan code alone cannot tell it
+        // from the main block's.
+        Shortcut stroke = StrokeOf(MapVirtualKeyW(scan, MAPVK_VSC_TO_VK), false);
+        if (!pending_keypad_.empty() && pending_keypad_.key == ShortcutKey::kCharacter &&
+            pending_keypad_.character == Shortcut::Lowered(static_cast<char32_t>(wparam)))
+        {
+            stroke = pending_keypad_;
+        }
+        pending_keypad_ = Shortcut{};
         if (!TypesCharacter(stroke))
         {
             return false;
@@ -1170,6 +1129,7 @@ class WinWindow final : public AppWindow
     std::function<void(int, int)>           resized_in_units_; ///< told the content's size in pixels after each resize.
     bool is_setting_units_{false}; ///< inside SetContentSizeInUnits or SetUserResizable: its WM_SIZE is the app's own.
     std::function<void()>                 session_ending_; ///< the app's ending, run when the session ends.
+    std::function<bool(HWND)>             session_query_;  ///< whether the session may end; may be empty.
     std::function<bool(const Shortcut &)> shortcut_;       ///< a key offered to the menu bar's shortcuts; may be empty.
     std::function<void(int)>              command_; ///< a menu bar item chosen, by its command number; may be empty.
     std::function<void()>                 gone_;    ///< told as the window is destroyed; may be empty.
@@ -1185,9 +1145,10 @@ class WinWindow final : public AppWindow
     bool                                  may_go_full_screen_;    ///< opened with full screen allowed, and no dialog.
     bool                                  is_full_screen_{false}; ///< borderless over its monitor.
     bool            is_alt_key_used_{false}; ///< the last key down, with Alt, was a shortcut's: its mnemonic is not.
-    WINDOWPLACEMENT placement_{};            ///< the placement it had before full screen.
-    DWORD           windowed_style_{0};      ///< the style it had before full screen.
-    DWORD           windowed_ex_style_{0};   ///< the extended style it had before full screen.
+    Shortcut        pending_keypad_;    ///< the last key down, if it was a keypad key: its character is offered as it
+    WINDOWPLACEMENT placement_{};       ///< the placement it had before full screen.
+    DWORD           windowed_style_{0}; ///< the style it had before full screen.
+    DWORD           windowed_ex_style_{0};       ///< the extended style it had before full screen.
     gfx::PointI     windowed_design_size_{0, 0}; ///< the content's design size before full screen.
     bool            windowed_has_menu_{false};   ///< the window carried a menu bar before full screen.
     bool            is_changing_bar_{false};     ///< inside SetMenuBar's SetMenu: its WM_SIZE is the bar's row.
@@ -1281,11 +1242,51 @@ class WinPlatform final : public AppPlatform
     std::unique_ptr<AppWindow> OpenWindow(const WindowOptions &options) override
     {
         WindowHooks hooks;
-        hooks.session_ending = [this] {
-            if (quit_handler_)
+        hooks.session_query = [this](HWND hwnd) {
+            if (!session_query_handler_)
             {
-                const auto f = quit_handler_;
-                f();
+                return true;
+            }
+            is_in_query_             = true;
+            is_query_declined_       = false;
+            const std::string reason = session_query_handler_();
+            is_in_query_             = false;
+            if (reason.empty())
+            {
+                return true;
+            }
+            if (is_query_declined_)
+            {
+                return false; // canceled before the handler returned: refused, with no reason left behind
+            }
+            const std::wstring wide = WideOf(reason);
+            if (ShutdownBlockReasonCreate(hwnd, wide.c_str()) != FALSE)
+            {
+                blocking_window_ = hwnd;
+            }
+            return false;
+        };
+        hooks.session_ending = [this] {
+            if (session_end_handler_)
+            {
+                const auto f = session_end_handler_;
+                f(); // the whole ending, before the process may end
+            }
+            else
+            {
+                // No complete ending of the app's own: its quit, and then its ending (RunApp's `on_end`), here and
+                // now - the quit only asks the loop to end, and Windows may end the process as soon as this returns,
+                // before the loop has.
+                if (quit_handler_)
+                {
+                    const auto f = quit_handler_;
+                    f();
+                }
+                if (end_handler_)
+                {
+                    const auto end = end_handler_;
+                    end();
+                }
             }
         };
         // Every window takes the shortcuts, as a Mac's menu bar serves every window of the app; the bar itself rides
@@ -1410,6 +1411,34 @@ class WinPlatform final : public AppPlatform
         quit_handler_ = std::move(handler);
     }
 
+    void SetSessionQueryHandler(std::function<std::string()> handler) override
+    {
+        session_query_handler_ = std::move(handler);
+    }
+
+    void DeclineQuitFromOutside() override
+    {
+        if (is_in_query_)
+        {
+            is_query_declined_ = true;
+        }
+        if (blocking_window_ != nullptr)
+        {
+            ShutdownBlockReasonDestroy(blocking_window_); // the person canceled: the session may end when it asks again
+            blocking_window_ = nullptr;
+        }
+    }
+
+    void SetSessionEndHandler(std::function<void()> handler) override
+    {
+        session_end_handler_ = std::move(handler);
+    }
+
+    void SetEndHandler(std::function<void()> handler) override
+    {
+        end_handler_ = std::move(handler);
+    }
+
     /** The message-only window's messages: a timer's tick, the queued calls; the rest Windows'.
         @param hwnd     the message-only window
         @param message  the message
@@ -1454,6 +1483,13 @@ class WinPlatform final : public AppPlatform
     UINT_PTR                                  next_timer_{1};     ///< the id the next timer takes.
     std::deque<std::function<void()>>         calls_;             ///< the calls CallSoon queued, in order.
     std::function<void()> quit_handler_; ///< the app's ending, run when the session ends; may be empty.
+    std::function<void()> end_handler_;  ///< RunApp's ending, run after the quit at a session's end; may be empty.
+    std::function<void()>
+        session_end_handler_; ///< the app's complete ending, run first when the session ends; may be empty.
+    std::function<std::string()> session_query_handler_; ///< the app's reason to hold the session's end; may be empty.
+    bool                         is_in_query_{false};    ///< the session query's handler is running.
+    bool                         is_query_declined_{false}; ///< the app canceled inside that handler.
+    HWND                         blocking_window_{nullptr}; ///< the window whose shutdown block reason is set, if any.
     /** The menu bar and its choosing, shared with every window's shortcuts and commands. */
     std::shared_ptr<MenuBarController> menu_{std::make_shared<MenuBarController>()};
     std::vector<WinWindow *>           menu_windows_; ///< the windows that carry the bar, not owned

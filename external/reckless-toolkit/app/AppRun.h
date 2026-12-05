@@ -46,7 +46,12 @@ struct AppRunHooks
 {
     /** Called once a display frame with the seconds since the last (view::FrameSteps); may be empty. */
     std::function<void(double seconds)> on_frame;
-    /** Called as the loop ends with where the window stood, before it closes; may be empty. */
+    /** The app's ending: called once with where the window stood, before it closes, whichever way the app ends;
+        may be empty. Mostly as the loop returns; but **a macOS terminate request** (the app menu's Quit, the Dock, a
+        logout) **and a Windows session end with no `on_session_end` call it while the loop is still running**, and the
+        process ends after it with the loop never returning and no code after `RunApp` run: close and save what the
+        app keeps here, never after `RunApp` returns. It runs on the main thread, never inside the app's own call to
+        `Quit` (a card answered yes calls `Quit`, which returns first); nothing is drawn after it. */
     std::function<void(std::optional<std::pair<int, int>> position)> on_end;
     /** Called once the window is open, with it, before the loop runs - the place to hand a product the window it set
         a menu or a dialog's owner by; may be empty. */
@@ -78,6 +83,16 @@ struct AppRunHooks
         callback is never called**, and the product reads its own command line (AppOptions::unknown) as it always did.
         Empty, as every app was before, leaves the program's open-file events unanswered exactly as they were. */
     std::function<void(const std::vector<std::string> &paths)> on_open_files;
+    /** Called when the system ends the session (Windows, a log off or shut down), on the main thread, in place of the
+        quit: the process may end as soon as it returns, so it must finish what the app keeps - close the project,
+        write the settings - synchronously, asking nothing. The loop has not ended; the app's own ending after `RunApp`
+        returns may run too, so the work is safe to repeat. Empty keeps the old behavior, the ordinary quit. */
+    std::function<void()> on_session_end;
+    /** Called when the system asks whether the session may end (Windows, a log off or shut down), on the main thread:
+        returns why the end should wait - the app has begun asking the person, who answers through the platform's `Quit`
+        or `DeclineQuitFromOutside` - or an empty string to let it end. Empty (the hook), as every app was before,
+        lets the session end. If the system ends the session anyway, `on_session_end` runs. */
+    std::function<std::string()> on_session_query;
 };
 
 /** An app on `platform`: its window, titled "<name>  v<version>", opened round `root` at the root's size (held to what

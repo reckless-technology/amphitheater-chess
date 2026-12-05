@@ -10,7 +10,9 @@
 #include "GpuDrawing.h"
 #include "ProcessEnvironment.h"
 #include "RawKey.h"
+#include "Redraw.h"
 #include "View.h"
+#include "VisibilityGate.h"
 
 namespace reckless::window
 {
@@ -188,12 +190,72 @@ class ChildWindow
         return {};
     }
 
+    /** How the window keeps what its views ask to paint again (docs/window/redraw.md): one bounding rectangle, as it
+        always did, or a short list of rectangles with each request cut to what shows of its view
+        (RedrawRequest). **Nothing until it is asked**: a window whose owner never calls this paints as it always did,
+        and `RedrawRequest{}` puts a window back. It may be called at any time; the window is painted whole once on a
+        change. RECKLESS_REDRAW=bounding in the environment keeps the one rectangle whatever is asked, and
+        RECKLESS_REDRAW_CHECK set to a number of frames gives `check_every` to a request for rectangles that gave none.
+
+        **Where a window has no list yet** - on macOS until its surface takes it - the request is
+        accepted, the window goes on painting one bounding rectangle, and the answer says so.
+        @param request  what the owner asks for; `RedrawRequest{}` for the default
+        @return         what the window now does */
+    virtual Redraw SetRedraw(const RedrawRequest &request)
+    {
+        (void)request;
+        return Redraw::kBoundingRectangle;
+    }
+
+    /** What the window has painted since it was made, kept in both modes so an owner measures before and after with
+        the same numbers. All zero where the window does not count yet (macOS).
+        @return  the counts */
+    virtual RedrawCounts RedrawCountsNow() const
+    {
+        return {};
+    }
+
     /** Whether the panel is on a screen a person can see: in a window that is shown and not minimised. What a panel
         tells its core once a frame (core::PanelWatch), so what runs only for someone looking stops when nobody is.
         @return  true when the window shows; the default, for a window with no way to know, is true */
     virtual bool Showing() const
     {
         return true;
+    }
+
+    /** Whether a person can see the window now, as the platform last said - tracked from its own signals, never asked
+        of the system a frame: the window is not minimized, ordered in, mapped and not fully covered. **While it is not,
+        the window draws nothing and asks for no frames** (docs/window/hidden-windows.md): its invalidations are
+        remembered and drawn once, at once, as it shows again. A product reads this to skip work that only a person
+        looking needs, such as meter ballistics; its input, audio and own timers are never affected.
+        @return  true when the window is on a screen a person can see; the default, for a window with no way to know,
+                 is what Showing() says */
+    virtual bool IsVisibleOnScreen() const
+    {
+        return Showing();
+    }
+
+    /** How often the frame callback runs while the window is not visible. **By default never**: a callback that
+       animates has nothing to animate for, and it is not run again until the window shows (the first frame after is at
+       once). A product whose callback also carries work it cannot move may ask for a slow one, and what the callback
+        invalidates meanwhile is remembered, not drawn. Nothing is drawn while hidden whatever is asked.
+        @param milliseconds  0 for no frame callback while hidden (the default), else its period, held to at least
+                             VisibilityGate::kHiddenWatchMilliseconds */
+    virtual void SetHiddenFrameInterval(int milliseconds)
+    {
+        static_cast<void>(milliseconds);
+    }
+
+    /** Whether the window keeps drawing and being given frames while it is not visible, for a launch check or a capture
+        that has to draw with nothing on a screen (a machine whose display is asleep or whose session is not lit shows
+        nothing, and a window nobody can see is otherwise given no frames). **Default off.** While on, the visibility
+        gate is bypassed for drawing and the frame callback on every platform; IsVisibleOnScreen still tells the truth.
+        An app's launch check should set it (the app shell does for `--smoke`). Turning it on draws the whole window
+        again.
+        @param does_draw  true to keep drawing and having frames while hidden */
+    virtual void SetDrawsWhileHidden(bool does_draw)
+    {
+        static_cast<void>(does_draw);
     }
 
     /** Files a desktop drags over `top_level` - the window this one sits in, which its owner hands this one the drops

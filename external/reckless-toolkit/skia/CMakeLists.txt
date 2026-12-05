@@ -157,6 +157,21 @@ if(RECKLESS_TOOLKIT_BUILD_TESTS)
     target_compile_definitions(reckless_list_text_views_test PRIVATE
         RECKLESS_ASSETS_DIR="${RECKLESS_TOOLKIT_DIR}/assets")
     add_test(NAME list_text_views COMMAND reckless_list_text_views_test)
+
+    # The two promises of a window that paints a list of rectangles (window/RegionPaint.h, window/RetainedPicture.h),
+    # held with no window at four scales: every pixel of every rectangle painted and none outside, and the views'
+    # requests checked against two whole paints.
+    add_executable(reckless_retained_picture_test tests/test_retained_picture.cpp)
+    target_link_libraries(reckless_retained_picture_test PRIVATE reckless_gfx_skia reckless_window_headers
+                                                                 reckless_warnings GTest::gtest_main)
+    add_test(NAME retained_picture COMMAND reckless_retained_picture_test)
+
+    # A window's own check of the views' requests (window/RedrawCheck.h), with no window: what it counts, what it keeps
+    # between the frames it checks at, and what starts it again.
+    add_executable(reckless_redraw_check_test tests/test_redraw_check.cpp)
+    target_link_libraries(reckless_redraw_check_test PRIVATE reckless_gfx_skia reckless_window_headers reckless_warnings
+                                                             GTest::gtest_main)
+    add_test(NAME redraw_check COMMAND reckless_redraw_check_test)
 endif()
 
 # The child window that shows a panel in a host's window on Skia (window/: an NSView on macOS, an HWND on Windows, an
@@ -287,6 +302,22 @@ if(RECKLESS_TOOLKIT_BUILD_TESTS)
     # TIMEOUT: a window suite once hung for two hours with no bound (vst-plugins CI, 2026-11-16). Twice the slowest run
     # measured in green CI of this repository and vst-plugins on Linux, Windows and macOS (12.98 s, on Windows (MSVC) in this repository's run 43642585588), 25.96 s, rounded up to 30.
     set_tests_properties(child_window PROPERTIES LABELS window RESOURCE_LOCK display TIMEOUT 30)
+
+    # The child window kept on a list of rectangles (ChildWindow::SetRedraw, window/DirtyRegion.h), on Linux under
+    # xvfb-run and on Windows (tests/test_redraw_window_win.cpp): what a window not asked paints, what one asked paints,
+    # damage from the system (an Expose; a part invalidated from outside), a show and the window's own check.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32)
+        if(WIN32)
+            set(redraw_window_source tests/test_redraw_window_win.cpp)
+        else()
+            set(redraw_window_source tests/test_redraw_window.cpp)
+        endif()
+        add_executable(reckless_redraw_window_test ${redraw_window_source})
+        target_link_libraries(reckless_redraw_window_test PRIVATE reckless_window reckless_test_host_window
+                                                                  reckless_warnings GTest::gtest_main)
+        add_test(NAME redraw_window COMMAND reckless_redraw_window_test)
+        set_tests_properties(redraw_window PROPERTIES LABELS window RESOURCE_LOCK display TIMEOUT 30)
+    endif()
 
     # The child window drawn on the GPU (tests/test_gpu_window.cpp), apart from the window's own suite because it links
     # the GPU's back end, which that suite must not: it holds a window that carries none of it. On Windows, a known
