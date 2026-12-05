@@ -1,7 +1,7 @@
 THIRD-PARTY NOTICES
 
 Reckless Amphitheater and amphitheater-cli are copyright (C) 2026 Jonny Reckless, free software
-under the GNU General Public License version 3 or later (LICENSE.txt). The window contains the
+under the GNU General Public License, version 3 only (LICENSE.txt). The window contains the
 third-party software below, each part used under its own license, which this file reproduces
 wherever the license asks for it.
 

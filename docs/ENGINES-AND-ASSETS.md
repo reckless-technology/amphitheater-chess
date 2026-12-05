@@ -4,7 +4,7 @@ Moved here from `CLAUDE.md` (issue 82).
 
 ## Licensing
 
-**License:** free and open source under the GNU General Public License, version 3 or later (`LICENSE`, the FSF's own
+**License:** free and open source under the GNU General Public License, version 3 only (`LICENSE`, the FSF's own
 text; every release carries it as `LICENSE.txt`). The five engines it installs are separate programs under their own GPL
 licenses, named in the About card. The window links the toolkit, free software under the GPL too; its third-party parts
 are in `THIRD-PARTY-NOTICES.txt`, written by `tools/third_party_notices.py <build-dir>` (CTest `notices` checks it). The

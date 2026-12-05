@@ -71,8 +71,8 @@ Source: https://recklesstechnology.com
 
 Files: *
 Copyright: 2026 Jonny Reckless
-License: GPL-3+
- Free software under the GNU General Public License version 3 or later, in
+License: GPL-3
+ Free software under the GNU General Public License version 3 only, in
  /usr/share/doc/reckless-amphitheater/LICENSE.txt; on Debian systems the license is also in
  /usr/share/common-licenses/GPL-3. The third-party parts it contains are used under the licenses
  /usr/share/doc/reckless-amphitheater/THIRD-PARTY-NOTICES.txt reproduces.

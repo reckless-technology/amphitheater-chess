@@ -5,7 +5,7 @@ the rules of chess, UCI engines as child processes, games, matches and tournamen
 command-line match and tournament runner on that core, and the window, `Amphitheater`, drawn with Skia on
 reckless-toolkit (a git subtree at `external/reckless-toolkit`), which drives the same libraries.
 
-Free and open source under the GNU General Public License, version 3 or later: [LICENSE](LICENSE) is the license, and
+Free and open source under the GNU General Public License, version 3 only: [LICENSE](LICENSE) is the license, and
 it is what every release carries, as LICENSE.txt.
 Apart from the third-party parts named below and in the notices, it is Jonny Reckless's own work, the Staunton piece set
 in `assets/pieces/staunton/` among it (twelve SVGs, the generator that wrote them and a preview). The other piece set,

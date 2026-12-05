@@ -288,7 +288,7 @@ def build(build_dir):
     engine_names = ", ".join(f"{e['name']} {e['version']}" for e in engines)
     head = ("THIRD-PARTY NOTICES\n\n" + prose(
         "Reckless Amphitheater and amphitheater-cli are copyright (C) 2026 Jonny Reckless, free software under the GNU "
-        "General Public License version 3 or later (LICENSE.txt). The "
+        "General Public License, version 3 only (LICENSE.txt). The "
         "window contains the third-party software below, each part used under its own license, which this file "
         "reproduces wherever the license asks for it.",
         f"The installers also carry five chess engines - {engine_names} - each a separate program, licensed under the "
