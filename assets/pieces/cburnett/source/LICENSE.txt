@@ -1,6 +1,6 @@
 The chess pieces in this folder are Colin M.L. Burnett's (User:Cburnett on Wikimedia Commons), taken unchanged from
-Wikimedia Commons, where each is offered under the GFDL, the BSD licence or the GPL at the user's choice ("You may
-select the license of your choice"). They are used here under the BSD licence below. The files, by their names on
+Wikimedia Commons, where each is offered under the GFDL, the BSD license or the GPL at the user's choice ("You may
+select the license of your choice"). They are used here under the BSD license below. The files, by their names on
 Commons:
 
     wK.svg  File:Chess_klt45.svg    bK.svg  File:Chess_kdt45.svg

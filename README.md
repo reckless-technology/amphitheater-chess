@@ -422,7 +422,7 @@ whether it solved it - and the score at the end, `Solved 12 of 20 (60.0 %)`. `ma
 a library of games, as File > Make book from games does: `-games` a PGN file, a zip archive or a folder, `-out` the
 `.bin` to write, `-moves` the moves of each side (7 by default) and `-least` the fewest games a move is kept for (1);
 it prints each file as it reads it and what it made at the end. `screenbook` screens a book against an engine's own
-judgement (`match::ScreenBook`, `BookScreener.h`): the engine, over UCI, on one thread and with `ucinewgame` before every
+judgment (`match::ScreenBook`, `BookScreener.h`): the engine, over UCI, on one thread and with `ucinewgame` before every
 search, scores each book move on its own at `-depth`, and a move scoring `-margin` centipawns or more below the engine's
 own choice at that position is marked with a trailing `?` - kept in its line, so the engine still has its reply to a move
 it would not play, but replayed by the loaders and never played. A position left with no move it may play is given the

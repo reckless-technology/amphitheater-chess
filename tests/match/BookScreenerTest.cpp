@@ -1,4 +1,4 @@
-// Screening a book against an engine's judgement, driven by the fake engine so the scores are scripted and the
+// Screening a book against an engine's judgment, driven by the fake engine so the scores are scripted and the
 // verdicts are therefore knowable: that a move far below the reference is marked and a move near it is not, that a
 // position whose every move is marked is given the engine's own move, and that the screener's own requirements are
 // imposed on the engine whatever the caller asked for.

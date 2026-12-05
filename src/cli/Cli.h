@@ -91,7 +91,7 @@ Result<EpdOptions> ParseEpdArguments(const std::vector<std::string> &arguments);
  */
 Result<match::BookMakerSettings> ParseMakeBookArguments(const std::vector<std::string> &arguments);
 
-/** What "screenbook" was asked for: a book screened against an engine's judgement. */
+/** What "screenbook" was asked for: a book screened against an engine's judgment. */
 struct ScreenBookOptions
 {
     match::BookScreenerSettings settings; ///< What to screen, with what engine, at what depth and margin.

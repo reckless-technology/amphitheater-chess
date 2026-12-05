@@ -1453,7 +1453,7 @@ Status WriteMarks(const std::string &path, const match::BookScreenerSummary &sum
 }
 
 /**
- * Run "screenbook": a book screened against an engine's own judgement, marked rather than pruned.
+ * Run "screenbook": a book screened against an engine's own judgment, marked rather than pruned.
  * @param arguments The arguments after the subcommand.
  * @param out Where the progress and the summary go.
  * @param err Where errors and warnings go.
