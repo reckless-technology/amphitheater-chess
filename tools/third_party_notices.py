@@ -164,7 +164,8 @@ def engine_section(engine, gpl_number):
                       f"{repository}/releases/download/{engine['tag']}/{engine['source_asset']}")
     else:
         source.append(f"GitHub serves it as one archive: {repository}/archive/refs/tags/{engine['tag']}.tar.gz")
-    versions = {"GPL-3.0": "version 3 of the License",
+    versions = {"GPL-3.0-only": "version 3 of the License only",
+                "GPL-3.0": "version 3 of the License only",
                 "GPL-3.0-or-later": "either version 3 of the License, or (at your option) any later version"}
     if engine.get("license") not in versions:
         sys.exit(f"{engine['id']}'s license is {engine.get('license')!r}, not one of {sorted(versions)}")
