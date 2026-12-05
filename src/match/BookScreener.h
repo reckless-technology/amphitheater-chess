@@ -1,5 +1,5 @@
 #pragma once
-/// @file BookScreener.h Screening an opening book against an engine's own judgement: a move scoring far enough below
+/// @file BookScreener.h Screening an opening book against an engine's own judgment: a move scoring far enough below
 /// the best move at its position is marked, so the book stops offering moves the engine would decline.
 ///
 /// A book built from what strong players play is not a book a given engine would play. Frequency says a move is

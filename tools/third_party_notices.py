@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Write THIRD-PARTY-NOTICES.txt: what Reckless Amphitheater's binaries contain from elsewhere, each part's licence as it
+"""Write THIRD-PARTY-NOTICES.txt: what Reckless Amphitheater's binaries contain from elsewhere, each part's license as it
 ships, and the chess engines its installers carry beside it, each a separate program under the GNU General Public
 License version 3, with where its corresponding source is.
 
-Every licence text of a linked part is read from the source it governs, in the trees the build fetched
+Every license text of a linked part is read from the source it governs, in the trees the build fetched
 (FETCHCONTENT_BASE_DIR, read from the build tree's CMakeCache.txt, or the tree a FETCHCONTENT_SOURCE_DIR_<NAME> entry
 there names in its place), and every version from the toolkit's pins (external/reckless-toolkit/cmake/ToolkitPins.cmake),
 the fetched headers or the fonts themselves, so the notices can only say what the build compiles. The parts are the ones
 the window's binary holds: Skia and the libraries it bundles, which the window draws through - Skia's own code with its
-colour management (skcms), its PNG codec and encoder, libpng and zlib, whose SIMD routines are the Chromium authors',
+color management (skcms), its PNG codec and encoder, libpng and zlib, whose SIMD routines are the Chromium authors',
 and on Linux FreeType - and the two typefaces it carries, Noto Serif and Monaspace Xenon. amphitheater-cli holds none of
-them. The skia-pack carries the licences of libpng, zlib and FreeType, read from it here; Skia's own and the Chromium
-source tree's, which the pack lacks, are fetched by the toolkit beside it and read from there. A licence file the pack
+them. The skia-pack carries the licenses of libpng, zlib and FreeType, read from it here; Skia's own and the Chromium
+source tree's, which the pack lacks, are fetched by the toolkit beside it and read from there. A license file the pack
 gains stops the script until it is read.
 
 The engines are read from the pins (packaging/engines.json): each one's name, version, copyright and the public
@@ -36,11 +36,11 @@ ROOT = Path(__file__).resolve().parent.parent
 TOOLKIT = ROOT / "external" / "reckless-toolkit"
 WIDTH = 100
 
-# Every licence-like file of the skia-pack release: the three the notices reproduce (libpng's, zlib's, FreeType's), the
+# Every license-like file of the skia-pack release: the three the notices reproduce (libpng's, zlib's, FreeType's), the
 # GPL FreeType also offers, those of libwebp and HarfBuzz, which nothing links, and those of ANGLE, SwiftShader and the
-# Vulkan headers, whose headers alone the pack carries. A file outside the list is a licence the pack has gained, to be
+# Vulkan headers, whose headers alone the pack carries. A file outside the list is a license the pack has gained, to be
 # read before the notices are written again.
-SKIA_PACK_LICENCE_FILES = {
+SKIA_PACK_LICENSE_FILES = {
     "third_party/externals/libpng/LICENSE", "third_party/externals/zlib/LICENSE",
     "third_party/externals/libwebp/COPYING", "third_party/externals/libwebp/PATENTS",
     "third_party/externals/harfbuzz/COPYING", "third_party/externals/freetype/docs/FTL.TXT",
@@ -57,7 +57,7 @@ def read(path):
 
 
 def uncomment(block):
-    """A licence quoted in a C or C++ comment, with the comment's markers taken off and its own layout kept."""
+    """A license quoted in a C or C++ comment, with the comment's markers taken off and its own layout kept."""
     lines = [line.rstrip() for line in block.split("\n")]
     if all(line.lstrip().startswith("//") or not line.strip() for line in lines):
         lines = [re.sub(r"^\s*// ?", "", line) for line in lines]
@@ -95,11 +95,11 @@ def fetched_trees(build):
 
 def skia_pack_dir(src):
     """The skia-pack release's root: whichever platform's package the build fetched (each carries the same headers and
-    licence files)."""
+    license files)."""
     for name in ("skia_macos_arm64", "skia_macos_x64", "skia_windows_x64", "skia_linux_x64"):
         if (src(name) / "third_party" / "externals").is_dir():
             return src(name)
-    sys.exit("the notices carry the licences of what the window links of the skia-pack, read from the pack, which this "
+    sys.exit("the notices carry the licenses of what the window links of the skia-pack, read from the pack, which this "
              "build tree did not fetch: a tree with the window on")
 
 
@@ -135,9 +135,9 @@ def section(number, title, where, *parts):
     return f"{rule}\n{number}. {title}\nUsed in: {where}\n{rule}\n\n{body}\n"
 
 
-# Where each engine keeps its own licence and data notices, read from its repository at the pinned tag and from the
+# Where each engine keeps its own license and data notices, read from its repository at the pinned tag and from the
 # released binary (2026-11-10). A pointer only: each engine's own text is the authority. Check this when a pin moves.
-_LCS_NOTICE = ("prints its licence and third-party notices, including the notice for the Leela Chess Zero self-play "
+_LCS_NOTICE = ("prints its license and third-party notices, including the notice for the Leela Chess Zero self-play "
                "training data its network was trained on, on the UCI command {command}")
 
 
@@ -149,7 +149,7 @@ def engine_notices_line(engine):
     if engine["id"] not in kind:
         sys.exit(f"engine {engine['id']!r} has no notices line: read its repository and add one in engine_notices_line")
     if kind[engine["id"]] is None:
-        return (f"{engine['name']} has no network and no UCI licence command; its licence is "
+        return (f"{engine['name']} has no network and no UCI license command; its license is "
                 f"{repository}/blob/{engine['tag']}/LICENSE")
     command = "`license` (or `licence`)" if engine["id"] == "trebuchet" else "`license`"
     return f"{engine['name']} {_LCS_NOTICE.format(command=command)}; see also {notices}"
@@ -166,12 +166,12 @@ def engine_section(engine, gpl_number):
         source.append(f"GitHub serves it as one archive: {repository}/archive/refs/tags/{engine['tag']}.tar.gz")
     versions = {"GPL-3.0": "version 3 of the License",
                 "GPL-3.0-or-later": "either version 3 of the License, or (at your option) any later version"}
-    if engine.get("licence") not in versions:
-        sys.exit(f"{engine['id']}'s licence is {engine.get('licence')!r}, not one of {sorted(versions)}")
+    if engine.get("license") not in versions:
+        sys.exit(f"{engine['id']}'s license is {engine.get('license')!r}, not one of {sorted(versions)}")
     return prose(
         f"{engine['name']} {engine['version']}, {engine['copyright']}, is free software: you can redistribute it "
         "and/or modify it under the terms of the GNU General Public License as published by the Free Software "
-        f"Foundation, {versions[engine['licence']]}. It is distributed in the hope that it will be useful, but WITHOUT "
+        f"Foundation, {versions[engine['license']]}. It is distributed in the hope that it will be useful, but WITHOUT "
         "ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See "
         f"the GNU General Public License, section {gpl_number}, for more details.",
         f"The installers carry the executable of its release {engine['tag']} unmodified, as published at "
@@ -193,16 +193,16 @@ def build(build_dir):
 
     pack = skia_pack_dir(src)
     externals = pack / "third_party" / "externals"
-    licence_files = {f.relative_to(pack).as_posix() for f in pack.rglob("*")
+    license_files = {f.relative_to(pack).as_posix() for f in pack.rglob("*")
                      if f.is_file() and re.fullmatch(r"(licen[cs]e|copying|patents|ftl|gplv?\d*)(\.txt|\.md)?",
                                                      f.name, re.I)}
-    if licence_files != SKIA_PACK_LICENCE_FILES:
-        sys.exit(f"the skia-pack release's licence files are not the ones the notices read - new: "
-                 f"{sorted(licence_files - SKIA_PACK_LICENCE_FILES)}, gone: "
-                 f"{sorted(SKIA_PACK_LICENCE_FILES - licence_files)}: read them")
+    if license_files != SKIA_PACK_LICENSE_FILES:
+        sys.exit(f"the skia-pack release's license files are not the ones the notices read - new: "
+                 f"{sorted(license_files - SKIA_PACK_LICENSE_FILES)}, gone: "
+                 f"{sorted(SKIA_PACK_LICENSE_FILES - license_files)}: read them")
     for header in (pack / "include" / "core" / "SkCanvas.h", pack / "modules" / "skcms" / "skcms.h"):
         if "Use of this source code is governed by a BSD-style license" not in read(header):
-            sys.exit(f"{header.name} no longer gives its licence as Skia's BSD-style licence: read it")
+            sys.exit(f"{header.name} no longer gives its license as Skia's BSD-style license: read it")
     for header in ("adler32_simd.h", "crc32_simd.h", "cpu_features.h", "slide_hash_simd.h"):
         if "found in the Chromium source repository LICENSE file" not in read(externals / "zlib" / header):
             sys.exit(f"zlib's {header} no longer points at the Chromium source repository's LICENSE: read it")
@@ -210,8 +210,8 @@ def build(build_dir):
         if not (src(fetched) / "LICENSE").is_file():
             sys.exit(f"the toolkit fetches {fetched} beside the skia-pack, and this build tree has the pack without "
                      "it: configure it again")
-    skia_licence = read(src("skia_licence") / "LICENSE").strip("\n")
-    chromium_licence = uncomment(read(src("chromium_licence") / "LICENSE"))
+    skia_license = read(src("skia_licence") / "LICENSE").strip("\n")
+    chromium_license = uncomment(read(src("chromium_licence") / "LICENSE"))
     skia_milestone = re.search(r"#define SK_MILESTONE (\d+)",
                                read(pack / "include" / "core" / "SkMilestone.h")).group(1)
     skia_png_version = re.search(r'#define PNG_LIBPNG_VER_STRING "([^"]+)"',
@@ -241,30 +241,30 @@ def build(build_dir):
         "monaspace": (f"Monaspace Xenon {monaspace_version}", APP, ofl_monaspace),
         "cburnett": ("Chess pieces by Colin M.L. Burnett", APP, prose(
             "The board's default pieces are Colin M.L. Burnett's (User:Cburnett on Wikimedia Commons), offered there "
-            "under the GFDL, the BSD licence or the GPL at the user's choice and used here under the BSD licence. "
+            "under the GFDL, the BSD license or the GPL at the user's choice and used here under the BSD license. "
             "They are his drawings written in the subset of SVG the window draws "
             "(assets/pieces/cburnett/convert_pieces.py): resolved, scaled and made absolute, not redrawn. The "
-            "originals, their names on Commons and the licence:"),
+            "originals, their names on Commons and the license:"),
             read(ROOT / "assets" / "pieces" / "cburnett" / "source" / "LICENSE.txt").strip("\n")),
         "skia": (f"Skia m{skia_milestone}, skia-pack {p['RECKLESS_SKIA_TAG']}", APP, prose(
             f"Reckless Amphitheater draws its window through Skia m{skia_milestone}, linked from the prebuilt static "
             f"libraries of the skia-pack release {p['RECKLESS_SKIA_TAG']}, built from Skia's commit "
-            f"{p['RECKLESS_SKIA_COMMIT']}. It holds Skia's own code - its raster renderer, its colour management "
+            f"{p['RECKLESS_SKIA_COMMIT']}. It holds Skia's own code - its raster renderer, its color management "
             "(skcms), its PNG codec and its PNG encoder - and, of the libraries the release bundles, libpng and zlib "
             f"(sections {n['png_skia']} and {n['zlib_skia']}), and on Linux FreeType (section {n['freetype']}), "
             "which draws the text there; it declines every other image decoder, so no other bundled library is "
             "linked.",
-            "Skia's licence, the LICENSE file of its source tree at that commit, which skcms, a part of the same tree, "
-            "shares:"), skia_licence),
+            "Skia's license, the LICENSE file of its source tree at that commit, which skcms, a part of the same tree, "
+            "shares:"), skia_license),
         "png_skia": (f"libpng {skia_png_version}, in Skia", APP, read(externals / "libpng" / "LICENSE")),
         "zlib_skia": (f"zlib {skia_zlib_version}, in Skia", APP, read(externals / "zlib" / "LICENSE"), prose(
             "Its SIMD routines (adler32_simd, crc32_simd and crc_folding, inffast_chunk, cpu_features and "
             "slide_hash_simd) are the Chromium authors', under the LICENSE file of the Chromium source tree at "
             f"revision {p['RECKLESS_CHROMIUM_COMMIT']}, the revision the zlib commit Skia's DEPS names was copied "
-            "from:"), chromium_licence),
+            "from:"), chromium_license),
         "freetype": (f"FreeType {freetype_version}, in Skia", f"{APP} on Linux", prose(
             "This software is based in part on the work of the FreeType Team. FreeType is used under the FreeType "
-            "License, the first of the two licences it offers.", freetype_credit), ftl),
+            "License, the first of the two licenses it offers.", freetype_credit), ftl),
         "gpl": ("The GNU General Public License, version 3", "every engine above", gpl),
     }
     for engine in engines:
@@ -278,8 +278,8 @@ def build(build_dir):
             prose(f"{companion['what'][0].upper()}{companion['what'][1:]}, taken unmodified from the release "
                   f"{companion['tag']} of https://github.com/{companion['repository']} "
                   f"({companion['asset']}), and installed beside {engine['name']}'s executable, which loads it. Its "
-                  "licence, as that release carries it:"),
-            read(ROOT / companion["licence"]).strip("\n"))
+                  "license, as that release carries it:"),
+            read(ROOT / companion["license"]).strip("\n"))
 
     rows = []
     for key in keys:
@@ -289,8 +289,8 @@ def build(build_dir):
     head = ("THIRD-PARTY NOTICES\n\n" + prose(
         "Reckless Amphitheater and amphitheater-cli are copyright (C) 2026 Jonny Reckless, free software under the GNU "
         "General Public License version 3 or later (LICENSE.txt). The "
-        "window contains the third-party software below, each part used under its own licence, which this file "
-        "reproduces wherever the licence asks for it.",
+        "window contains the third-party software below, each part used under its own license, which this file "
+        "reproduces wherever the license asks for it.",
         f"The installers also carry five chess engines - {engine_names} - each a separate program, licensed under the "
         f"GNU General Public License version 3 (section {n['gpl']}). Reckless Amphitheater only starts them and "
         "talks to them over the UCI protocol and contains none of their code. Each "

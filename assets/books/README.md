@@ -17,7 +17,7 @@ for the side facing it. The built-in book adds the one entry that opens them: 1.
 first moves (42 of 211).
 
 Copyright 2026 Jonny Reckless, who holds the sole copyright of trebuchet and its book and ships it here under this
-product's own licence.
+product's own license.
 
 The window carries the built-in book inside its binary (`books/built-in.bin`, src/app/CMakeLists.txt) and opens it at
 a first launch: File > Built-in book.

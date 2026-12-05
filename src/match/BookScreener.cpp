@@ -1,4 +1,4 @@
-/// @file BookScreener.cpp Screening an opening book against an engine's own judgement.
+/// @file BookScreener.cpp Screening an opening book against an engine's own judgment.
 
 #include "BookScreener.h"
 
@@ -111,7 +111,7 @@ Result<BookScreenerSummary> ScreenBook(const BookScreenerSettings               
     uci::EngineConfig config = settings.engine;
     // The screener's own requirements, appended so they win over anything the caller asked for: one thread, because
     // Lazy SMP makes a search's score depend on how its helper threads raced; and the book off, because a book move
-    // is a canned reply and the engine's own judgement is the whole question.
+    // is a canned reply and the engine's own judgment is the whole question.
     config.options.emplace_back("Threads", "1");
     config.options.emplace_back("OwnBook", "false");
     uci::Engine engine{config};

@@ -9,7 +9,7 @@ amphitheater release until we have completed the refactoring of the opening book
 [trebuchet]."* Then, the same day: *"After all the book refactoring lands in amphitheater, and all tests pass, you
 can publish v1.1."*
 
-So **v1.1 is authorised in advance, on two conditions**, and the authorisation is worth nothing unless both are
+So **v1.1 is authorized in advance, on two conditions**, and the authorization is worth nothing unless both are
 actually checked rather than assumed:
 
 1. **The book refactoring has landed in this repository** - merged on `main`, not merely working on a branch.
@@ -93,8 +93,8 @@ nothing is hidden by living there.
 - **Trebuchet's self-play playouts and DAG score backup.** Settling near-ties by playing them out, and
   backing scores up over the positions reached, is Trebuchet's method, not a generic book operation.
   `trebuchet/tools/build_book.py` keeps it.
-- **An engine's judgement.** The screener supplies the method; which moves are weak is whatever the
-  `--engine` says. Same split as `nnue-training`: shared method, engine-specific judgement.
+- **An engine's judgment.** The screener supplies the method; which moves are weak is whatever the
+  `--engine` says. Same split as `nnue-training`: shared method, engine-specific judgment.
 - **The books themselves.** Each engine keeps and ships its own.
 
 ## Phases
@@ -115,7 +115,7 @@ behind it, and it has every piece the screener needs:
 | the score and the chosen move | `SearchInfo::score` and `BestMove`, both parsed |
 
 So phase 1 is a thin adapter over an existing, tested, cross-platform client, not a client. What is left to
-write is the one thing it does not have: a probe that an engine honours `searchmoves`, so an engine that
+write is the one thing it does not have: a probe that an engine honors `searchmoves`, so an engine that
 ignores it is refused rather than silently scoring something else.
 *Check:* against `pawnstar`, reproduce the three hand measurements above to the centipawn.
 
@@ -153,7 +153,7 @@ should not: a thread count, a hash size, a time control, its own previous search
 
 | Risk | What to do |
 |---|---|
-| **Throughput.** Two `go depth 12`s per move through a pipe, where the linked tool had them in-process. Today's run was ~12,800 searches in about 6 minutes on 24 threads. | Run engines in parallel, one process per worker, as the linked tool ran one `Game` per worker. Measure before optimising; a book is filtered rarely. |
+| **Throughput.** Two `go depth 12`s per move through a pipe, where the linked tool had them in-process. Today's run was ~12,800 searches in about 6 minutes on 24 threads. | Run engines in parallel, one process per worker, as the linked tool ran one `Game` per worker. Measure before optimizing; a book is filtered rarely. |
 | **`searchmoves` support varies.** Standard UCI, but not every engine implements it. | Probe at startup and refuse. `stoopid-chess` is the one to check before it gets a book. |
 | **An engine that is not deterministic** even single-threaded with the table cleared. | The three-port identity test above catches exactly this. |
 | **The text format's details.** Move numbers pass through, a `#` comment is preserved, no line is a prefix of another. | Phase 2's byte-for-byte round trip is the check, and it comes before any screening. |

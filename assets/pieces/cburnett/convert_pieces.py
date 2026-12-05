@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Colin M.L. Burnett's chess pieces (source/, from Wikimedia Commons, BSD licence: source/LICENSE.txt) written in the
+"""Colin M.L. Burnett's chess pieces (source/, from Wikimedia Commons, BSD license: source/LICENSE.txt) written in the
 SVG the window's reader draws: a 100 x 100 viewBox, and nothing but <path> elements of absolute M, L, Q, C and Z
 commands with the presentation attributes fill, stroke, stroke-width, stroke-linejoin and stroke-linecap.
 
@@ -32,7 +32,7 @@ except ImportError:
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "source"
 SCALE = 100.0 / 45.0
-PIECES = [colour + piece for colour in "wb" for piece in "KQRBNP"]
+PIECES = [color + piece for color in "wb" for piece in "KQRBNP"]
 
 
 def number(value):
@@ -46,14 +46,14 @@ def point(p):
     return f"{number(p.x)},{number(p.y)}"
 
 
-def colour_of(value):
+def color_of(value):
     """A paint as the reader takes it: #rrggbb, or none."""
     if value is None:
         return "none"
-    colour = Color(value)
-    if colour.value is None or colour.alpha == 0:
+    color = Color(value)
+    if color.value is None or color.alpha == 0:
         return "none"
-    return colour.hex[:7].lower()
+    return color.hex[:7].lower()
 
 
 def path_data(path):
@@ -153,8 +153,8 @@ def convert(source):
         path = SvgPath(element)
         path *= Matrix.scale(SCALE)
         path.reify()
-        fill = colour_of(element.fill)
-        stroke = colour_of(element.stroke)
+        fill = color_of(element.fill)
+        stroke = color_of(element.stroke)
         if fill == "none" and stroke == "none":
             continue
         is_even_odd = element.values.get("fill-rule", "nonzero") == "evenodd"

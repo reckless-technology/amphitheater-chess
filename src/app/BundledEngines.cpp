@@ -323,7 +323,8 @@ std::vector<BundledEngine> ReadBundledEngines(const std::filesystem::path &folde
             engine.id      = object.StringOr("id", "");
             engine.name    = object.StringOr("name", "");
             engine.version = object.StringOr("version", "");
-            engine.license = object.StringOr("licence", "");
+            // "licence" is the key older manifests wrote.
+            engine.license = object.StringOr("license", object.StringOr("licence", ""));
             if (engine.id.empty() || engine.version.empty())
             {
                 continue;

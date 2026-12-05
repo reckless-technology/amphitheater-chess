@@ -9,7 +9,7 @@
       "tag": "v2.3.1",
       "version": "2.3.1",
       "copyright": "Copyright (C) 2026 Jonny Reckless",
-      "licence": "GPL-3.0",
+      "license": "GPL-3.0",
       "source_asset_pattern": null,
       "source_asset": null,
       "options": [
@@ -64,7 +64,7 @@
       "tag": "v1.1.0",
       "version": "1.1.0",
       "copyright": "Copyright (C) 2026 Jonny Reckless",
-      "licence": "GPL-3.0-or-later",
+      "license": "GPL-3.0-or-later",
       "source_asset_pattern": null,
       "source_asset": null,
       "checksums_asset_pattern": "trebuchet-v{version}-SHA256SUMS.txt",
@@ -139,7 +139,7 @@
       "tag": "v2.3.1",
       "version": "2.3.1",
       "copyright": "Copyright (C) 2026 Jonny Reckless",
-      "licence": "GPL-3.0",
+      "license": "GPL-3.0",
       "source_asset_pattern": null,
       "source_asset": null,
       "options": [
@@ -190,7 +190,7 @@
       "tag": "v2.3.1",
       "version": "2.3.1",
       "copyright": "Copyright (C) 2026 Jonny Reckless",
-      "licence": "GPL-3.0",
+      "license": "GPL-3.0",
       "source_asset_pattern": null,
       "source_asset": null,
       "options": [
@@ -239,7 +239,7 @@
       "tag": "v5.0.0",
       "version": "5.0.0",
       "copyright": "Copyright (C) 2009-2026 Jonny Reckless",
-      "licence": "GPL-3.0",
+      "license": "GPL-3.0",
       "source_asset_pattern": null,
       "source_asset": null,
       "options": [

@@ -165,7 +165,7 @@ TEST(GameAnalysis, AMoveIsJudgedByTheWinningChancesItCostItsMover)
     EXPECT_EQ(JudgeMove(Mate(kWhite, 3), At(kBlack, 900)), MoveQuality::kGood) << "still winning: nothing thrown away";
     EXPECT_EQ(JudgeMove(Mate(kWhite, 3), At(kBlack, 0)), MoveQuality::kBlunder) << "a mate let go";
     EXPECT_EQ(JudgeMove(At(kWhite, 0), Mate(kBlack, 0)), MoveQuality::kGood) << "a mate given: Black mated";
-    EXPECT_FALSE(JudgeMove(PositionAnalysis{}, At(kBlack, 0))) << "no score, no judgement";
+    EXPECT_FALSE(JudgeMove(PositionAnalysis{}, At(kBlack, 0))) << "no score, no judgment";
 
     EXPECT_EQ(WhiteWinningChances(Mate(kBlack, 0).score.value(), kBlack), 1.0);
     EXPECT_EQ(WhiteWinningChances(Mate(kWhite, -2).score.value(), kWhite), -1.0);

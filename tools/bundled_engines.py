@@ -78,7 +78,7 @@ def load_pins(path=PINS):
         raise PinError(f"{path}: not a pin file of format {FORMAT}")
     ids = set()
     for engine in pins.get("engines", []):
-        for key in ("id", "name", "repository", "tag", "version", "copyright", "licence", "options", "builds"):
+        for key in ("id", "name", "repository", "tag", "version", "copyright", "license", "options", "builds"):
             if key not in engine:
                 raise PinError(f"{path}: an engine has no {key}")
         if engine["id"] in ids or not re.fullmatch(r"[a-z0-9-]+", engine["id"]):
@@ -93,7 +93,7 @@ def load_pins(path=PINS):
         for platform_name, companions in engine.get("companions", {}).items():
             for companion in companions:
                 keys = ("file", "what", "repository", "tag", "asset", "sha256", "member", "member_sha256",
-                        "licence_member", "licence")
+                        "license_member", "license")
                 if platform_name not in PLATFORMS or any(key not in companion for key in keys) or not all(
                         re.fullmatch(r"[0-9a-f]{64}", companion[key]) for key in ("sha256", "member_sha256")):
                     raise PinError(f"{engine['id']}: a companion on {platform_name!r} lacks a field or a hash")
@@ -220,12 +220,12 @@ def place_companion(engine, companion, archive, folders):
     held to its hash and the license in the archive to the committed copy the notices reproduce."""
     with zipfile.ZipFile(archive) as z:
         data = z.read(companion["member"])
-        license = z.read(companion["licence_member"]).decode("utf-8").replace("\r\n", "\n")
+        license = z.read(companion["license_member"]).decode("utf-8").replace("\r\n", "\n")
     if hashlib.sha256(data).hexdigest() != companion["member_sha256"]:
         raise PinError(f"{engine['id']}'s {companion['file']} in {companion['asset']} is not the pinned file")
-    committed = (ROOT / companion["licence"]).read_text(encoding="utf-8").replace("\r\n", "\n")
+    committed = (ROOT / companion["license"]).read_text(encoding="utf-8").replace("\r\n", "\n")
     if license != committed:
-        raise PinError(f"{companion['asset']}'s license for {companion['file']} is not {companion['licence']}: read it")
+        raise PinError(f"{companion['asset']}'s license for {companion['file']} is not {companion['license']}: read it")
     for folder in folders:
         (folder / companion["file"]).write_bytes(data)
 
@@ -275,7 +275,7 @@ def stage(pins, platform_name, out, cache, do_handshake, leave_out_unfit=False):
         if not builds:
             continue
         entry = {"id": engine["id"], "name": engine["name"], "version": engine["version"],
-                 "licence": engine["licence"], "repository": engine["repository"], "tag": engine["tag"],
+                 "license": engine["license"], "repository": engine["repository"], "tag": engine["tag"],
                  "engine_name": "", "author": "",
                  "options": engine["options"], "declared": [], "builds": []}
         for build in builds:

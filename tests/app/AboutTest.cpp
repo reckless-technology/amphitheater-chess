@@ -88,7 +88,7 @@ void WriteManifest(const std::filesystem::path &folder)
         engine.Set("id", spec.id);
         engine.Set("name", spec.name);
         engine.Set("version", spec.version);
-        engine.Set("licence", spec.license);
+        engine.Set("license", spec.license);
         engine.Set("options", json::Value::MakeArray());
         engine.Set("declared", json::Value::MakeArray());
         json::Value builds = json::Value::MakeArray();

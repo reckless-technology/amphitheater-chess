@@ -53,7 +53,7 @@ def zip_of(member, data):
 def pins_for(version, bare_sha, zip_sha):
     return {"format": 1, "engines": [{
         "id": "toy", "name": "Toy", "repository": "example/toy", "tag": f"v{version}", "version": version,
-        "copyright": "Copyright (C) 2026 Someone", "licence": "GPL-3.0", "source_asset_pattern": None, "source_asset": None,
+        "copyright": "Copyright (C) 2026 Someone", "license": "GPL-3.0", "source_asset_pattern": None, "source_asset": None,
         "options": [{"name": "Hash", "value": "64"}],
         "builds": {
             "windows": [{"asset_pattern": "toy-{version}.exe", "asset": f"toy-{version}.exe", "sha256": bare_sha,
@@ -145,7 +145,7 @@ class Fetch(unittest.TestCase):
             self.assertEqual(on_disk, manifest)
             self.assertEqual(on_disk["engines"][0]["builds"], [{"executable": f"toy/{file}", "requires": ""}])
             self.assertEqual(on_disk["engines"][0]["options"], [{"name": "Hash", "value": "64"}])
-            self.assertEqual(on_disk["engines"][0]["licence"], "GPL-3.0", "the About window names it")
+            self.assertEqual(on_disk["engines"][0]["license"], "GPL-3.0", "the About window names it")
         self.assertEqual(be.stage(pins, "linux", self.root / "linux", self.cache, False)["engines"], [],
                          "a platform the engine has no build for carries none of it")
 
@@ -159,8 +159,8 @@ class Fetch(unittest.TestCase):
         archive = self.root / "kit.zip"
         archive.write_bytes(buffer.getvalue())
         companion = {"file": "runtime.dll", "asset": "kit.zip", "member": "kit/bin/runtime.dll",
-                     "member_sha256": sha(b"a runtime"), "licence_member": "kit/COPYING.txt",
-                     "licence": str(self.root / "COPYING.txt")}
+                     "member_sha256": sha(b"a runtime"), "license_member": "kit/COPYING.txt",
+                     "license": str(self.root / "COPYING.txt")}
         folders = [self.root / "a", self.root / "b"]
         for folder in folders:
             folder.mkdir()
@@ -170,7 +170,7 @@ class Fetch(unittest.TestCase):
         with self.assertRaisesRegex(be.PinError, "not the pinned file"):
             be.place_companion({"id": "toy"}, dict(companion, member_sha256="0" * 64), archive, folders)
         with self.assertRaisesRegex(be.PinError, "read it"):
-            be.place_companion({"id": "toy"}, dict(companion, licence_member="kit/bin/runtime.dll"), archive, folders)
+            be.place_companion({"id": "toy"}, dict(companion, license_member="kit/bin/runtime.dll"), archive, folders)
 
     def test_the_committed_pins_need_no_companion(self):
         for engine in be.load_pins()["engines"]:
