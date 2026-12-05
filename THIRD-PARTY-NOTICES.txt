@@ -5,7 +5,7 @@ under the GNU General Public License, version 3 only (LICENSE.txt). The window c
 third-party software below, each part used under its own license, which this file reproduces
 wherever the license asks for it.
 
-The installers also carry five chess engines - Pawnstar 2.3.1, Trebuchet 1.1.0, Pawnstar-Go 2.3.1,
+The installers also carry five chess engines - Pawnstar 2.3.1, Trebuchet 1.2.0, Pawnstar-Go 2.3.1,
 Pawnstar-RS 2.3.1, Stoopid Chess 5.0.0 - each a separate program, licensed under the GNU General
 Public License version 3 (section 13). Reckless Amphitheater only starts them and talks to them over
 the UCI protocol and contains none of their code. Each engine's section says where its corresponding
@@ -21,7 +21,7 @@ Where each part is used
    6. zlib 1.3.0.1-motley                          Reckless Amphitheater (the window)
    7. FreeType 2.13.3                              Reckless Amphitheater (the window) on Linux
    8. Pawnstar 2.3.1                               the installers
-   9. Trebuchet 1.1.0                              the installers
+   9. Trebuchet 1.2.0                              the installers
   10. Pawnstar-Go 2.3.1                            the installers
   11. Pawnstar-RS 2.3.1                            the installers
   12. Stoopid Chess 5.0.0                          the installers
@@ -702,7 +702,7 @@ Used in: the installers, as a separate program beside Reckless Amphitheater
 
 Pawnstar 2.3.1, Copyright (C) 2026 Jonny Reckless, is free software: you can redistribute it and/or
 modify it under the terms of the GNU General Public License as published by the Free Software
-Foundation, version 3 of the License. It is distributed in the hope that it will be useful, but
+Foundation, version 3 of the License only. It is distributed in the hope that it will be useful, but
 WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU General Public License, section 13, for more details.
 
@@ -726,32 +726,31 @@ That source stays available there, without charge, for as long as this version o
 Amphitheater is offered for download. You may also ask for it at hello@recklesstechnology.com.
 
 ====================================================================================================
-9. Trebuchet 1.1.0, a chess engine
+9. Trebuchet 1.2.0, a chess engine
 Used in: the installers, as a separate program beside Reckless Amphitheater
 ====================================================================================================
 
-Trebuchet 1.1.0, Copyright (C) 2026 Jonny Reckless, is free software: you can redistribute it and/or
+Trebuchet 1.2.0, Copyright (C) 2026 Jonny Reckless, is free software: you can redistribute it and/or
 modify it under the terms of the GNU General Public License as published by the Free Software
-Foundation, either version 3 of the License, or (at your option) any later version. It is
-distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
-warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License,
-section 13, for more details.
+Foundation, version 3 of the License only. It is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License, section 13, for more details.
 
-The installers carry the executable of its release v1.1.0 unmodified, as published at
-https://github.com/reckless-technology/trebuchet/releases/tag/v1.1.0. It is a separate program:
+The installers carry the executable of its release v1.2.0 unmodified, as published at
+https://github.com/reckless-technology/trebuchet/releases/tag/v1.2.0. It is a separate program:
 Reckless Amphitheater starts it and talks to it over the UCI protocol on its standard input and
 output, and contains none of its code.
 
 The corresponding source of this version is the public repository
-https://github.com/reckless-technology/trebuchet at the tag v1.1.0:
-https://github.com/reckless-technology/trebuchet/tree/v1.1.0
+https://github.com/reckless-technology/trebuchet at the tag v1.2.0:
+https://github.com/reckless-technology/trebuchet/tree/v1.2.0
 
 GitHub serves it as one archive:
-https://github.com/reckless-technology/trebuchet/archive/refs/tags/v1.1.0.tar.gz
+https://github.com/reckless-technology/trebuchet/archive/refs/tags/v1.2.0.tar.gz
 
 Trebuchet prints its license and third-party notices, including the notice for the Leela Chess Zero
 self-play training data its network was trained on, on the UCI command `license` (or `licence`); see
-also https://github.com/reckless-technology/trebuchet/blob/v1.1.0/THIRD-PARTY-NOTICES.md.
+also https://github.com/reckless-technology/trebuchet/blob/v1.2.0/THIRD-PARTY-NOTICES.md.
 
 That source stays available there, without charge, for as long as this version of Reckless
 Amphitheater is offered for download. You may also ask for it at hello@recklesstechnology.com.
@@ -763,7 +762,7 @@ Used in: the installers, as a separate program beside Reckless Amphitheater
 
 Pawnstar-Go 2.3.1, Copyright (C) 2026 Jonny Reckless, is free software: you can redistribute it
 and/or modify it under the terms of the GNU General Public License as published by the Free Software
-Foundation, version 3 of the License. It is distributed in the hope that it will be useful, but
+Foundation, version 3 of the License only. It is distributed in the hope that it will be useful, but
 WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU General Public License, section 13, for more details.
 
@@ -793,7 +792,7 @@ Used in: the installers, as a separate program beside Reckless Amphitheater
 
 Pawnstar-RS 2.3.1, Copyright (C) 2026 Jonny Reckless, is free software: you can redistribute it
 and/or modify it under the terms of the GNU General Public License as published by the Free Software
-Foundation, version 3 of the License. It is distributed in the hope that it will be useful, but
+Foundation, version 3 of the License only. It is distributed in the hope that it will be useful, but
 WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU General Public License, section 13, for more details.
 
@@ -823,9 +822,9 @@ Used in: the installers, as a separate program beside Reckless Amphitheater
 
 Stoopid Chess 5.0.0, Copyright (C) 2009-2026 Jonny Reckless, is free software: you can redistribute
 it and/or modify it under the terms of the GNU General Public License as published by the Free
-Software Foundation, version 3 of the License. It is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
-PARTICULAR PURPOSE. See the GNU General Public License, section 13, for more details.
+Software Foundation, version 3 of the License only. It is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License, section 13, for more details.
 
 The installers carry the executable of its release v5.0.0 unmodified, as published at
 https://github.com/reckless-technology/stoopid-chess/releases/tag/v5.0.0. It is a separate program:

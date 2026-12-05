@@ -9,7 +9,7 @@
       "tag": "v2.3.1",
       "version": "2.3.1",
       "copyright": "Copyright (C) 2026 Jonny Reckless",
-      "license": "GPL-3.0",
+      "license": "GPL-3.0-only",
       "source_asset_pattern": null,
       "source_asset": null,
       "options": [
@@ -61,14 +61,14 @@
       "id": "trebuchet",
       "name": "Trebuchet",
       "repository": "reckless-technology/trebuchet",
-      "tag": "v1.1.0",
-      "version": "1.1.0",
+      "tag": "v1.2.0",
+      "version": "1.2.0",
       "copyright": "Copyright (C) 2026 Jonny Reckless",
-      "license": "GPL-3.0-or-later",
+      "license": "GPL-3.0-only",
       "source_asset_pattern": null,
       "source_asset": null,
       "checksums_asset_pattern": "trebuchet-v{version}-SHA256SUMS.txt",
-      "checksums_asset": "trebuchet-v1.1.0-SHA256SUMS.txt",
+      "checksums_asset": "trebuchet-v1.2.0-SHA256SUMS.txt",
       "options": [
         {
           "name": "Threads",
@@ -83,8 +83,8 @@
         "windows": [
           {
             "asset_pattern": "trebuchet-v{version}-windows-x86-64-v3-pext.zip",
-            "asset": "trebuchet-v1.1.0-windows-x86-64-v3-pext.zip",
-            "sha256": "bdc411243c0791a0e53783c629c6895e8c4da985dc3b6697e008e6c0bff23798",
+            "asset": "trebuchet-v1.2.0-windows-x86-64-v3-pext.zip",
+            "sha256": "d23b7e80e793204cf4d0ca47b5ac37dc6a2525a87bcb7cccf4ad012d9690cfa1",
             "member_pattern": "trebuchet.exe",
             "member": "trebuchet.exe",
             "file": "x86-64-v3-pext/trebuchet.exe",
@@ -92,8 +92,8 @@
           },
           {
             "asset_pattern": "trebuchet-v{version}-windows-x86-64-v2.zip",
-            "asset": "trebuchet-v1.1.0-windows-x86-64-v2.zip",
-            "sha256": "43ef2b5e800f2ad070c5bea9d8e12baed75549f70e858e285e3d86a3d9d37f60",
+            "asset": "trebuchet-v1.2.0-windows-x86-64-v2.zip",
+            "sha256": "ffe26f66c633d0c17f2214f3b53b8a29ba4ded20c9e9ba3c4256600b2e05918c",
             "member_pattern": "trebuchet.exe",
             "member": "trebuchet.exe",
             "file": "x86-64-v2/trebuchet.exe",
@@ -103,8 +103,8 @@
         "linux": [
           {
             "asset_pattern": "trebuchet-v{version}-linux-x86-64-v3-pext.tar.gz",
-            "asset": "trebuchet-v1.1.0-linux-x86-64-v3-pext.tar.gz",
-            "sha256": "cfc636b41c1a80536e375eae44bc00f5ff2563ec26e51f46e66f5df28730ff3c",
+            "asset": "trebuchet-v1.2.0-linux-x86-64-v3-pext.tar.gz",
+            "sha256": "0110124a8105137b91666c05ac924ef0229681033c4ea128b0788a37472bd807",
             "member_pattern": "trebuchet",
             "member": "trebuchet",
             "file": "x86-64-v3-pext/trebuchet",
@@ -112,8 +112,8 @@
           },
           {
             "asset_pattern": "trebuchet-v{version}-linux-x86-64-v2.tar.gz",
-            "asset": "trebuchet-v1.1.0-linux-x86-64-v2.tar.gz",
-            "sha256": "7aa5ed1a3c2c4e24e1d1b3ec403e3b846a16ed87ef7e1087aed1db943ef7c49c",
+            "asset": "trebuchet-v1.2.0-linux-x86-64-v2.tar.gz",
+            "sha256": "4db34c05df571d20f529ca57ab633b8d71e70ad2814f8fb1c1e380d4b437211e",
             "member_pattern": "trebuchet",
             "member": "trebuchet",
             "file": "x86-64-v2/trebuchet",
@@ -123,8 +123,8 @@
         "macos": [
           {
             "asset_pattern": "trebuchet-v{version}-macos-arm64.zip",
-            "asset": "trebuchet-v1.1.0-macos-arm64.zip",
-            "sha256": "fc28e4901de1f7dad38ec301d1bea03eac76d724ac608d73219d6b2daa2782e7",
+            "asset": "trebuchet-v1.2.0-macos-arm64.zip",
+            "sha256": "1914b905961b55646175b83c336aaf6bac61d42b976b9408cc3ab9e59fbafbcd",
             "member_pattern": "trebuchet",
             "member": "trebuchet",
             "file": "trebuchet"
@@ -139,7 +139,7 @@
       "tag": "v2.3.1",
       "version": "2.3.1",
       "copyright": "Copyright (C) 2026 Jonny Reckless",
-      "license": "GPL-3.0",
+      "license": "GPL-3.0-only",
       "source_asset_pattern": null,
       "source_asset": null,
       "options": [
@@ -190,7 +190,7 @@
       "tag": "v2.3.1",
       "version": "2.3.1",
       "copyright": "Copyright (C) 2026 Jonny Reckless",
-      "license": "GPL-3.0",
+      "license": "GPL-3.0-only",
       "source_asset_pattern": null,
       "source_asset": null,
       "options": [
@@ -239,7 +239,7 @@
       "tag": "v5.0.0",
       "version": "5.0.0",
       "copyright": "Copyright (C) 2009-2026 Jonny Reckless",
-      "license": "GPL-3.0",
+      "license": "GPL-3.0-only",
       "source_asset_pattern": null,
       "source_asset": null,
       "options": [
