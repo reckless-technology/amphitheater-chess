@@ -4,10 +4,12 @@
 // (ChildWindow::SetFramePacing), the display's own clock in a thread of the window's own, each frame posted here.
 // Where a product has asked for the GPU (ChildWindow::SetDrawing) and linked its back end, the tree is drawn into a
 // surface on the GPU instead and presented with a swap (GpuPresenterWin.h), and nothing of the GPU is touched until
-// then. A popup is the same surface in a no-activate tool window over the host's, watched by a thread mouse hook for
-// presses outside it. The window class is the module's own, registered with the first window and unregistered with
-// the last, so two plug-ins' copies of this code never share a window procedure. Screen points are the screen's
-// pixels, opaque to the views.
+// then. Where a product has asked for a list of rectangles (ChildWindow::SetRedraw), WM_PAINT paints the list and the
+// update region's bounding box where the list does not hold it, and the update region's bounding box alone until then
+// (docs/window/redraw.md). A popup is the same surface in a no-activate tool window over the host's, watched by a
+// thread mouse hook for presses outside it. The window class is the module's own, registered with the first window and
+// unregistered with the last, so two plug-ins' copies of this code never share a window procedure. Screen points are
+// the screen's pixels, opaque to the views.
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -16,16 +18,20 @@
 #include <cwchar>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
-#include "include/core/SkCanvas.h"
 #include "include/core/SkSurface.h"
 
+#include "DirtyRegion.h"
 #include "LocalFileOpening.h"
+#include "Redraw.h"
+#include "RedrawCheck.h"
+#include "RegionPaint.h"
 #include "SkiaCanvas.h"
 #include "Window.h"
 
@@ -58,6 +64,7 @@
 #include "ClipboardWin.h"
 #include "GpuPresenterWin.h"
 #include "HandedKeys.h"
+#include "VirtualKeyShortcut.h"
 
 namespace reckless::window
 {
@@ -65,6 +72,9 @@ namespace
 {
 /** The id of the window timer that drives the frame callback. */
 constexpr UINT_PTR kFrameTimer = 1;
+
+/** The first id of the timers CallAfter starts, one for each call, beside the frame's. */
+constexpr UINT_PTR kAfterTimerFirst = 100;
 
 /** The frame callback's tick, in milliseconds: about 60 Hz. */
 constexpr UINT kFrameMilliseconds = 16;
@@ -132,6 +142,21 @@ view::Modifiers CurrentModifiers() noexcept
 {
     return {GetKeyState(VK_SHIFT) < 0, GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_MENU) < 0,
             GetKeyState(VK_CONTROL) < 0};
+}
+
+/** The stroke a key-down message names, as the menu shortcuts name one (app::VirtualKeyStroke): the modifiers as the
+    thread's input reads them.
+    @param vk      the virtual-key code, the message's wparam
+    @param lparam  the message's flags, the extended-key flag in bit 24
+    @return        the stroke; empty for a key that names none */
+view::Shortcut StrokeOfKeyDown(WPARAM vk, LPARAM lparam)
+{
+    view::Shortcut modifiers;
+    modifiers.primary = GetKeyState(VK_CONTROL) < 0;
+    modifiers.shift   = GetKeyState(VK_SHIFT) < 0;
+    modifiers.alt     = GetKeyState(VK_MENU) < 0;
+    return app::VirtualKeyStroke(static_cast<unsigned>(vk), (lparam & (1 << 24)) != 0,
+                                 MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_CHAR), modifiers);
 }
 
 /** Text in the platform's wide form.
@@ -405,6 +430,15 @@ struct DwmCalls
         @return        S_OK where it answered */
     using CompositionTimingInfoCall = HRESULT(WINAPI *)(HWND window, DWM_TIMING_INFO *timing);
 
+    /** DwmGetWindowAttribute, as dwmapi.dll exports it.
+        @param window     the window
+        @param attribute  the attribute asked for (DWMWA_CLOAKED)
+        @param value      filled with the answer
+        @param size       the size of `value`, in bytes
+        @return           S_OK where it answered */
+    using WindowAttributeCall = HRESULT(WINAPI *)(HWND window, DWORD attribute, PVOID value, DWORD size);
+
+    WindowAttributeCall       window_attribute{nullptr};        ///< null where dwmapi.dll has not got it.
     IsCompositionEnabledCall  is_composition_enabled{nullptr};  ///< null where dwmapi.dll has not got it.
     CompositionTimingInfoCall composition_timing_info{nullptr}; ///< null where dwmapi.dll has not got it.
 };
@@ -419,6 +453,8 @@ const DwmCalls &Dwm() noexcept
         {
             found.is_composition_enabled = reinterpret_cast<decltype(found.is_composition_enabled)>(
                 reinterpret_cast<void *>(GetProcAddress(library, "DwmIsCompositionEnabled")));
+            found.window_attribute = reinterpret_cast<decltype(found.window_attribute)>(
+                reinterpret_cast<void *>(GetProcAddress(library, "DwmGetWindowAttribute")));
             found.composition_timing_info = reinterpret_cast<decltype(found.composition_timing_info)>(
                 reinterpret_cast<void *>(GetProcAddress(library, "DwmGetCompositionTimingInfo")));
         }
@@ -1065,7 +1101,8 @@ class WinSurface : public view::Host
 
     // ---- view::Host -----------------------------------------------------------------------------------------------
 
-    /** The pixels `area` covers marked for painting; nothing once the surface has let go.
+    /** The pixels `area` covers marked for painting, and put on the window's list where it keeps one; nothing once the
+        surface has let go.
         @param area  the area to repaint, in design pixels */
     void Invalidate(gfx::RectI area) override
     {
@@ -1074,8 +1111,25 @@ class WinSurface : public view::Host
             return; // let go: no window, and a null one would invalidate every window on the desktop
         }
         const gfx::RectI pixels = ToPixels(area);
-        const RECT       r{pixels.x(), pixels.y(), pixels.right(), pixels.bottom()};
+        if (redraw_ == Redraw::kRectangles)
+        {
+            region_.Add(pixels);
+        }
+        check_.Asked(pixels);
+        gate_.RequestDraw();
+        if (!gate_.MayDraw())
+        {
+            return; // remembered, and the whole window drawn as it shows (RefreshVisibility)
+        }
+        const RECT r{pixels.x(), pixels.y(), pixels.right(), pixels.bottom()};
         InvalidateRect(hwnd_, &r, FALSE);
+    }
+
+    /** Whether a view's request is cut to what shows of it: while the window keeps a list of rectangles.
+        @return  true while the window keeps a list */
+    bool DoesClipInvalidations() const override
+    {
+        return redraw_ == Redraw::kRectangles;
     }
 
     float TextWidth(const gfx::Font &font, std::string_view text) const override
@@ -1100,6 +1154,20 @@ class WinSurface : public view::Host
         PostMessageW(hwnd_, kCallSoonMessage, 0, 0);
     }
 
+    void CallAfter(int milliseconds, std::function<void()> call) override
+    {
+        if (hwnd_ == nullptr)
+        {
+            return; // let go: nothing it defers runs
+        }
+        const UINT_PTR id = next_after_timer_++;
+        if (SetTimer(hwnd_, id, static_cast<UINT>(std::max(milliseconds, static_cast<int>(USER_TIMER_MINIMUM))),
+                     nullptr) != 0)
+        {
+            after_calls_[id] = std::move(call);
+        }
+    }
+
     void SetCursor(view::Cursor cursor) override
     {
         cursor_ = cursor;
@@ -1109,6 +1177,13 @@ class WinSurface : public view::Host
     void RequestKeyboardFocus(view::View *view) override
     {
         router_.Focus(view);
+    }
+
+    /** The router takes every key with a stroke first while a capture is set (Host::SetKeyCapture).
+        @param taker  takes each such key first; empty to end */
+    void SetKeyCapture(std::function<bool(const view::KeyEvent &key)> taker) override
+    {
+        router_.SetKeyCapture(std::move(taker));
     }
 
     void KeyboardFocusChanged(bool a_view_has_it) override
@@ -1222,10 +1297,18 @@ class WinSurface : public view::Host
         case WM_PAINT: {
             PAINTSTRUCT paint{};
             HDC         dc = BeginPaint(hwnd_, &paint);
-            Paint(dc, paint.rcPaint);
+            if (gate_.MayDraw())
+            {
+                gate_.TakeDraw();
+                Paint(dc, paint.rcPaint);
+            } // else validated and not drawn: the window is drawn whole as it shows
             EndPaint(hwnd_, &paint);
             return 0;
         }
+        case WM_SIZE: // a minimize or a restore of a window that is a top-level itself; a child hears it of itself
+        case WM_SHOWWINDOW: // shown or hidden, by itself or as the window it sits in is minimized or restored
+            RefreshVisibility();
+            break; // DefWindowProcW below answers as it always did
         case WM_ERASEBKGND:
             return 1; // the raster covers every pixel
         case WM_SETCURSOR:
@@ -1331,7 +1414,27 @@ class WinSurface : public view::Host
             {
                 key = FunctionKey(wparam);
             }
-            if (key != view::Key::kNone && router_.Key({key, 0, modifiers}))
+            const view::Shortcut stroke = StrokeOfKeyDown(wparam, lparam);
+            is_char_taken_              = false;
+            last_stroke_                = stroke;
+            if (router_.IsCapturingKeys() && !stroke.empty())
+            {
+                // A capture has every key, Space and the letters too, which would reach the views only as the
+                // character message that follows; that message is the capture's as well.
+                view::KeyEvent captured{key, 0, modifiers, stroke};
+                if (key == view::Key::kNone && stroke.key == view::ShortcutKey::kCharacter)
+                {
+                    captured.key       = view::Key::kCharacter;
+                    captured.character = stroke.character;
+                }
+                if (router_.Key(captured))
+                {
+                    is_char_taken_ =
+                        stroke.key == view::ShortcutKey::kCharacter || stroke.key == view::ShortcutKey::kSpace;
+                    return 0;
+                }
+            }
+            if (key != view::Key::kNone && router_.Key({key, 0, modifiers, stroke}))
             {
                 return 0;
             }
@@ -1339,7 +1442,7 @@ class WinSurface : public view::Host
             // its WM_CHAR is a control character, which no view reads. Not with Alt, where Ctrl+Alt may be AltGr
             // typing a character of its own, which WM_CHAR brings.
             if (key == view::Key::kNone && modifiers.command && !modifiers.alt && wparam >= 'A' && wparam <= 'Z' &&
-                router_.Key({view::Key::kCharacter, static_cast<char32_t>(U'a' + (wparam - 'A')), modifiers}))
+                router_.Key({view::Key::kCharacter, static_cast<char32_t>(U'a' + (wparam - 'A')), modifiers, stroke}))
             {
                 return 0;
             }
@@ -1349,8 +1452,21 @@ class WinSurface : public view::Host
             }
             break;
         }
-        case WM_CHAR:
-            if (wparam >= 32 && router_.Key({view::Key::kCharacter, static_cast<char32_t>(wparam), CurrentModifiers()}))
+        case WM_CHAR: {
+            if (is_char_taken_)
+            {
+                is_char_taken_ = false; // the key down was a capture's, and so is the character it typed
+                return 0;
+            }
+            // The character is typed by the key that went down last: its stroke is the character's, the key unshifted.
+            view::Shortcut stroke;
+            if (last_stroke_.key == view::ShortcutKey::kCharacter || last_stroke_.key == view::ShortcutKey::kSpace)
+            {
+                stroke = last_stroke_;
+            }
+            last_stroke_ = {};
+            if (wparam >= 32 &&
+                router_.Key({view::Key::kCharacter, static_cast<char32_t>(wparam), CurrentModifiers(), stroke}))
             {
                 return 0;
             }
@@ -1360,6 +1476,7 @@ class WinSurface : public view::Host
                 return 0;
             }
             break;
+        }
         case WM_SYSCOMMAND:
             // A key with Alt's menu, which Windows' WM_SYSCHAR sends the window with the focus - this one - and not
             // the window whose bar it is: handed on to that window, which looks through its bar as it does for a key
@@ -1400,9 +1517,24 @@ class WinSurface : public view::Host
             return 0;
         }
         case WM_TIMER:
-            if (wparam == kFrameTimer && frame_)
+            if (const auto after = after_calls_.find(wparam); after != after_calls_.end())
             {
-                frame_();
+                // A CallAfter's time has come: once only.
+                KillTimer(hwnd_, wparam);
+                auto call = std::move(after->second);
+                after_calls_.erase(after);
+                call();
+                return 0;
+            }
+            if (wparam == kFrameTimer)
+            {
+                // Read from the system on each tick: a minimize of the top-level window the child sits in sends the
+                // child no WM_SIZE, and this is also the slow watch a hidden window runs on (ArrangePacing).
+                RefreshVisibility();
+                if (frame_ && gate_.IsFrameCallbackDue(static_cast<std::int64_t>(GetTickCount64())))
+                {
+                    frame_();
+                }
             }
             return 0;
         case kDisplayFrameMessage:
@@ -1546,6 +1678,11 @@ class WinSurface : public view::Host
                 SetFocus(previous_focus_);
             }
             KillTimer(hwnd_, kFrameTimer);
+            for (const auto &after : after_calls_)
+            {
+                KillTimer(hwnd_, after.first);
+            }
+            after_calls_.clear();
             // The views' surface before the GPU it is on, and both while the window and its device context are there.
             surface_.reset();
             gpu_.reset();
@@ -1566,6 +1703,7 @@ class WinSurface : public view::Host
     {
         pixel_width_  = std::max(1, static_cast<int>(std::lround(root_.width() * scale_)));
         pixel_height_ = std::max(1, static_cast<int>(std::lround(root_.height() * scale_)));
+        region_.SetBounds({pixel_width_, pixel_height_});
         if (gpu_)
         {
             surface_.reset();
@@ -1631,7 +1769,7 @@ class WinSurface : public view::Host
             drawing_.drawing = Drawing::kCpuRaster;
             drawing_.why     = why;
             ResizeRaster();
-            InvalidateRect(hwnd_, nullptr, FALSE);
+            InvalidateWhole();
         }
     }
 
@@ -1653,7 +1791,7 @@ class WinSurface : public view::Host
             drawing_.why = DrawingFallback::kContextNotMadeAgain;
         }
         ResizeRaster();
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        InvalidateWhole();
     }
 
     view::View                &root_;            ///< the tree drawn.
@@ -1672,8 +1810,10 @@ class WinSurface : public view::Host
     sk_sp<SkSurface>              surface_; ///< Skia's surface the tree is drawn into: over the raster, or on the GPU.
     /** The back end the GPU was asked for with, to make it again with when it is lost; null until a product asks. */
     const GpuBackend     *gpu_backend_{nullptr};
-    DrawingState          drawing_{}; ///< what the window draws with, and why where it fell back.
-    std::function<void()> frame_;     ///< the frame callback, run on the frame timer; may be empty.
+    DrawingState          drawing_{};   ///< what the window draws with, and why where it fell back.
+    std::function<void()> frame_;       ///< the frame callback, run on the frame timer; may be empty.
+    VisibilityGate        gate_;        ///< whether the window may draw and be given frames (window/VisibilityGate.h).
+    bool is_visibility_tracked_{false}; ///< the child window's alone: a popup is shown by its opener, never hidden.
     /** What the window does with a message its display clock's thread posted - a frame due, or the clock giving up
         (ChildWindow::SetFramePacing). **Empty until a product asks to be paced on the display's clock**, and nothing
         posts those messages until then: a popup's and an unasked child window's is empty for the window's whole
@@ -1688,6 +1828,86 @@ class WinSurface : public view::Host
     /** The keys the raw key callback has been told are down, which answer whether a down is auto-repeat's, whether an
         up is owed, and what is to be let go as the window loses the keyboard. */
     RawKeysHeld raw_keys_held_;
+    /** How the window keeps what is to be painted again (ChildWindow::SetRedraw): one bounding rectangle, the update
+        region's, **until an app asks for a list**, so a popup's and an unasked child window's paint `rcPaint` for the
+        window's whole life and consult no list, exactly as they always did. */
+    Redraw       redraw_{Redraw::kBoundingRectangle};
+    DirtyRegion  region_{DirtyRegion::kMostRectangles}; ///< the list, in window pixels, while redraw_ asks for one.
+    RedrawCheck  check_;  ///< the window's own check of the views' requests, off until asked.
+    RedrawCounts counts_; ///< what the window has painted, kept in both modes.
+
+  private:
+  public:
+    /** The window's visibility followed from now on, and read at once: a child window made inside a window that is
+        minimized starts hidden. */
+    void TrackVisibility()
+    {
+        is_visibility_tracked_ = true;
+        RefreshVisibility();
+    }
+
+  private:
+    /** Whether a person can see the window now, as Windows says: its top-level window not minimized (IsIconic) and not
+        cloaked by DWM (on another virtual desktop, say). IsWindowVisible is not asked: a window station that shows
+        nothing (a CI runner's service) reports every window not visible, and a window is not hidden for that.
+        @return  true when the window is on a screen a person can see */
+    bool ReadVisibility() const
+    {
+        if (hwnd_ == nullptr)
+        {
+            return false;
+        }
+        const HWND root = GetAncestor(hwnd_, GA_ROOT);
+        if (IsIconic(root) != FALSE)
+        {
+            return false;
+        }
+        DWORD cloaked = 0;
+        if (const auto call = Dwm().window_attribute;
+            call != nullptr && SUCCEEDED(call(root, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0)
+        {
+            return false;
+        }
+        return true;
+    }
+
+  protected:
+    /** The visibility read again after a signal or at a tick, and the gate told. A window that shows is drawn whole
+        again and given its frame timer back; one that hides has its timer slowed to a watch. Nothing for a popup. */
+    void RefreshVisibility()
+    {
+        if (!is_visibility_tracked_ || !gate_.SetVisible(ReadVisibility()))
+        {
+            return;
+        }
+        if (gate_.IsVisible())
+        {
+            InvalidateWhole();
+        }
+        VisibilityChanged();
+    }
+
+    /** The whole window to be painted again, for the window's own reasons (a resize, a new scale, a show, a change of
+        drawing or of how it keeps what is to be painted): the list set whole where the window keeps one, and the
+        window's own check started again, since such a paint changes pixels no view asked about. Nothing is invalidated
+        once the surface has let go. */
+    void InvalidateWhole()
+    {
+        if (redraw_ == Redraw::kRectangles)
+        {
+            region_.AddWhole();
+        }
+        check_.Restart();
+        if (hwnd_ != nullptr)
+        {
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+    }
+
+    /** What a window does with its frame source as it shows or hides; none for a surface with no frame source. */
+    virtual void VisibilityChanged()
+    {
+    }
 
   private:
     /** A press to the router, the mouse captured until its release.
@@ -1709,10 +1929,12 @@ class WinSurface : public view::Host
         return {static_cast<float>(GET_X_LPARAM(lparam)) / scale_, static_cast<float>(GET_Y_LPARAM(lparam)) / scale_};
     }
 
-    /** The tree drawn over `area` (the window's pixels), and the raster put on screen, which the paint's own clip
-        holds to the part that changed.
+    /** The tree drawn where it is to be painted again, and the raster put on screen, which the paint's own clip holds
+        to the window's update region. A window not asked for a list draws `area` alone, as it always did. One asked
+        draws its list, with `area` added to it first where the list's bounds do not hold it: damage from the system,
+        or a part invalidated past the list. On the CPU raster the window's own check runs after a frame it painted.
         @param dc    the device context WM_PAINT gave
-        @param area  the part to draw again, in window pixels */
+        @param area  the bounding box of the update region, in window pixels */
     void Paint(HDC dc, const RECT &area)
     {
         if (!surface_)
@@ -1724,24 +1946,43 @@ class WinSurface : public view::Host
             GpuLost();
             return;
         }
-        const gfx::RectI dirty = gfx::RectI::LeftTopRightBottom(area.left, area.top, area.right, area.bottom)
-                                     .Intersection({pixel_width_, pixel_height_});
-        if (!dirty.IsEmpty())
+        const gfx::RectI window_area{pixel_width_, pixel_height_};
+        const gfx::RectI update =
+            gfx::RectI::LeftTopRightBottom(area.left, area.top, area.right, area.bottom).Intersection(window_area);
+        std::vector<gfx::RectI> dirty;
+        if (redraw_ == Redraw::kRectangles)
         {
-            // Only the dirty part is drawn again: the rest of the raster still holds the last frame.
-            const gfx::RectI design =
-                gfx::RectF{dirty.x() / scale_, dirty.y() / scale_, dirty.width() / scale_, dirty.height() / scale_}
-                    .SmallestIntegerContainer();
-            SkCanvas *sk = surface_->getCanvas();
-            sk->save();
-            sk->resetMatrix();
-            sk->scale(scale_, scale_);
+            if (!update.IsEmpty() && !region_.Bounds().Contains(update))
             {
-                gfx::SkiaCanvas canvas(*sk, 1.0f);
-                canvas.ClipToRect(design);
-                view::PaintTree(root_, canvas);
+                region_.Add(update);
             }
-            sk->restore();
+            dirty = region_.Take(); // cut to the window
+        }
+        else if (!update.IsEmpty())
+        {
+            dirty.push_back(update);
+        }
+        // Only the dirty part is drawn again: the rest of the raster still holds the last frame. The design pixels that
+        // cover each rectangle are drawn whole.
+        std::vector<gfx::RectI> design;
+        design.reserve(dirty.size());
+        for (const gfx::RectI &rectangle : dirty)
+        {
+            design.push_back(gfx::RectF{rectangle.x() / scale_, rectangle.y() / scale_, rectangle.width() / scale_,
+                                        rectangle.height() / scale_}
+                                 .SmallestIntegerContainer());
+        }
+        if (!design.empty())
+        {
+            PaintRectangles(*surface_, root_, scale_, design, false);
+            ++counts_.frames;
+            counts_.rectangles += design.size();
+            for (const gfx::RectI &rectangle : design)
+            {
+                const gfx::RectI painted = ToPixels(rectangle).Intersection(window_area);
+                counts_.pixels +=
+                    static_cast<std::uint64_t>(painted.width()) * static_cast<std::uint64_t>(painted.height());
+            }
         }
         if (gpu_)
         {
@@ -1761,6 +2002,10 @@ class WinSurface : public view::Host
         info.bmiHeader.biCompression = BI_RGB;
         SetDIBitsToDevice(dc, 0, 0, static_cast<DWORD>(pixel_width_), static_cast<DWORD>(pixel_height_), 0, 0, 0,
                           static_cast<UINT>(pixel_height_), pixels_.data(), &info, DIB_RGB_COLORS);
+        if (!design.empty())
+        {
+            check_.AfterPaint(root_, scale_, pixel_width_, pixel_height_, counts_);
+        }
     }
 
     /** A file dialog asked for and waiting for its message to open. */
@@ -1770,17 +2015,25 @@ class WinSurface : public view::Host
         std::function<void(const std::vector<std::string> &)> picked;  ///< told the paths chosen.
     };
 
-    std::deque<std::function<void()>> calls_;   ///< the calls CallSoon queued, one run per kCallSoonMessage.
-    std::deque<PendingDialog>         dialogs_; ///< the file dialogs asked for, one opened per kChooseFileMessage.
-    std::shared_ptr<SurfaceLife>      life_{std::make_shared<SurfaceLife>()}; ///< what a file dialog's caller reads.
-    std::vector<WinPopup *>           popups_;                  ///< the popups opened over it, which go with it
-    bool                              released_{false};         ///< true once the surface has let go.
-    bool                              registered_{false};       ///< true while this window counts in window_count.
-    bool                              pressed_{false};          ///< a press is down, the mouse captured.
-    bool                              tracking_{false};         ///< a WM_MOUSELEAVE is asked for.
-    bool                              focus_taken_{false};      ///< the keyboard focus was taken for a view.
-    HWND                              previous_focus_{nullptr}; ///< the window that had the focus before it was taken.
-    view::Cursor                      cursor_{view::Cursor::kArrow}; ///< the cursor the views last asked for.
+    std::deque<std::function<void()>>         calls_; ///< the calls CallSoon queued, one run per kCallSoonMessage.
+    std::map<UINT_PTR, std::function<void()>> after_calls_; ///< the calls CallAfter waits to run, by their timers' ids.
+    UINT_PTR                     next_after_timer_{kAfterTimerFirst}; ///< the next timer id CallAfter uses.
+    std::deque<PendingDialog>    dialogs_; ///< the file dialogs asked for, one opened per kChooseFileMessage.
+    std::shared_ptr<SurfaceLife> life_{std::make_shared<SurfaceLife>()}; ///< what a file dialog's caller reads.
+    std::vector<WinPopup *>      popups_;            ///< the popups opened over it, which go with it
+    bool                         released_{false};   ///< true once the surface has let go.
+    bool                         registered_{false}; ///< true while this window counts in window_count.
+    bool                         pressed_{false};    ///< a press is down, the mouse captured.
+    /** The stroke of the key down last, which the character message after it is typed by (the views' KeyEvent::stroke
+        for the character). */
+    view::Shortcut last_stroke_{};
+    /** The key down was taken by a capture of keys (Host::SetKeyCapture) and its character message is not for the
+        views. */
+    bool         is_char_taken_{false};
+    bool         tracking_{false};              ///< a WM_MOUSELEAVE is asked for.
+    bool         focus_taken_{false};           ///< the keyboard focus was taken for a view.
+    HWND         previous_focus_{nullptr};      ///< the window that had the focus before it was taken.
+    view::Cursor cursor_{view::Cursor::kArrow}; ///< the cursor the views last asked for.
 };
 
 namespace
@@ -1997,7 +2250,39 @@ class WinChildWindow final : public ChildWindow, public WinSurface
         @return        true when the window was made */
     bool Create(HWND parent)
     {
-        return CreateSurface(parent, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 0);
+        if (!CreateSurface(parent, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 0))
+        {
+            return false;
+        }
+        TrackVisibility();
+        return true;
+    }
+
+    /** What the window does with its frame source as it shows or hides: the timer or the clock arranged again, which
+        a hidden window runs as a slow watch alone. */
+    void VisibilityChanged() override
+    {
+        ArrangePacing();
+    }
+
+    bool IsVisibleOnScreen() const override
+    {
+        return gate_.IsVisible();
+    }
+
+    void SetHiddenFrameInterval(int milliseconds) override
+    {
+        gate_.SetHiddenFrameInterval(milliseconds);
+    }
+
+    void SetDrawsWhileHidden(bool does_draw) override
+    {
+        gate_.SetDrawsWhileHidden(does_draw);
+        ArrangePacing(); // the frame source for what is allowed now: the real timer or clock, or the slow watch
+        if (does_draw)
+        {
+            InvalidateWhole();
+        }
     }
 
     void SetScale(float scale) override
@@ -2005,7 +2290,7 @@ class WinChildWindow final : public ChildWindow, public WinSurface
         scale_ = scale;
         ResizeRaster();
         SetWindowPos(hwnd_, nullptr, 0, 0, pixel_width_, pixel_height_, SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        InvalidateWhole();
     }
 
     void SetFullScreen(bool is_full_screen) override
@@ -2093,8 +2378,35 @@ class WinChildWindow final : public ChildWindow, public WinSurface
         drawing_.renderer.clear();
         MakeGpu();
         ResizeRaster();
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        InvalidateWhole();
         return DrawingNow();
+    }
+
+    /** How the window keeps what is to be painted again: the environment's word applied to the request, the list or
+        the one rectangle kept from here on, and the whole window painted once on a change. The child window's alone: a
+        popup is never asked and keeps one rectangle.
+        @param request  what the app asks for
+        @return         what the window now does */
+    Redraw SetRedraw(const RedrawRequest &request) override
+    {
+        const RedrawRequest chosen = ChosenRedraw(request, core::EnvironmentVariable(kRedrawEnvironmentVariable),
+                                                  core::EnvironmentVariable(kRedrawCheckEnvironmentVariable));
+        if (chosen.redraw == redraw_ && chosen.check_every == check_.Every())
+        {
+            return redraw_;
+        }
+        redraw_ = chosen.redraw;
+        check_.SetEvery(chosen.check_every);
+        (void)region_.Take(); // what the list held is in the whole paint below
+        InvalidateWhole();
+        return redraw_;
+    }
+
+    /** What the window has painted since it was made, in both modes.
+        @return  the counts */
+    RedrawCounts RedrawCountsNow() const override
+    {
+        return counts_;
     }
 
     /** What the window is drawing with now: what SetDrawing answered, or the CPU raster and why where the GPU has since
@@ -2176,6 +2488,13 @@ class WinChildWindow final : public ChildWindow, public WinSurface
         KillTimer(hwnd_, kFrameTimer);
         clock_.Stop();
         frame_first_asked_seconds_ = 0.0;
+        if (!gate_.ShouldRequestFrames())
+        {
+            // Nobody can see the window: no frames, and no display clock thread waking at the refresh rate. A slow
+            // timer watches for it showing again (the timer's own handler reads the visibility).
+            SetTimer(hwnd_, kFrameTimer, static_cast<UINT>(VisibilityGate::kHiddenWatchMilliseconds), nullptr);
+            return;
+        }
         if (!frame_)
         {
             return;
@@ -2216,6 +2535,11 @@ class WinChildWindow final : public ChildWindow, public WinSurface
                 if (!clock_.IsLatestAsk(asking))
                 {
                     return; // asked for again since, or by a clock since stopped: that one answers instead
+                }
+                RefreshVisibility();
+                if (!gate_.ShouldRequestFrames())
+                {
+                    return; // hidden: the clock is stopped, and the timer watches
                 }
                 const double now = QpcSeconds();
                 if (frame_first_asked_seconds_ == 0.0)

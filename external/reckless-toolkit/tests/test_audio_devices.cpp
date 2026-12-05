@@ -5,9 +5,11 @@
 // the samples a loop carries back (bit for bit through ALSA's loopback card and a JACK client wired to itself,
 // correlated through WASAPI's loopback capture, the ASIO test driver's own sine and sawtooth exactly), an xrun the
 // device reports, and a device that is not there; and on Linux, MIDI from a sequencer port of the test's own through
-// ALSA's sequencer back end. Each API's test device is deterministic and set up by the suite or
-// the CI job (devices/DeviceRig.h says which); the tables each test judges are printed. The harness is
-// devices/DeviceSuite.h, which a consumer's suite of an engine playing through the same devices shares.
+// ALSA's sequencer back end, and MIDI out to one, each message read back against the time it was sent for; on macOS,
+// the same both ways through a CoreMIDI source and destination of the test's own. Each API's
+// test device is deterministic and set up by the suite or the CI job (devices/DeviceRig.h says which); the tables each
+// test judges are printed. The harness is devices/DeviceSuite.h, which a consumer's suite of an engine playing through
+// the same devices shares.
 //
 // Covered means it cannot skip silently. A missing test device skips its tests with the reason printed - unless the API
 // is named in RECKLESS_AUDIO_REQUIRE (a comma-separated list of the series' API names, which each CI job sets for its
@@ -17,10 +19,27 @@
 #include "devices/DeviceSuite.h"
 
 #include "ChannelNames.h"
+#include "MidiOutputSender.h"
 #include "RealtimeThreadScope.h"
 
-#if defined(RECKLESS_AUDIO_TEST_ALSA_SEQ)
+#if defined(RECKLESS_AUDIO_TEST_RESERVATION)
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <alsa/asoundlib.h>
+
+#include "AlsaDevice.h"
+#include "BusyHolder.h"
+#include "CardReservation.h"
+#include "devices/PrivateBus.h"
+#endif
+
+#if defined(RECKLESS_AUDIO_TEST_ALSA_SEQ)
+#include <limits>
+
+#include <alsa/asoundlib.h>
+#include <poll.h>
 #endif
 
 using reckless::audio::RealtimeThreadMembership;
@@ -387,6 +406,183 @@ TEST_P(AudioDevices, GivesAConsumersThreadTheCallbacksStandingOrSaysWhyNot)
     EXPECT_EQ(was_still_joined_at_the_end, result.is_joined);
 }
 
+TEST_P(AudioDevices, GivesAConsumersThreadTheLevelAboveTheCallbacksOrSaysWhyNot)
+{
+    using reckless::audio::RealtimeThreadLevel;
+    const TestDevice device = Find();
+    RECKLESS_NEED_TEST_DEVICE(device);
+    Recorder           recorder(0, device.channels, Recorder::Play::kSilence);
+    const StreamCloser closer(*system_);
+    ASSERT_TRUE(system_->Open(RequestFor(device, false), recorder)) << system_->LastError();
+    ASSERT_TRUE(system_->Start()) << system_->LastError();
+    RealtimeThreadResult at_stream;
+    RealtimeThreadResult above;
+    std::thread([&] {
+        const RealtimeThreadScope scope(*system_, RealtimeThreadLevel::kStreamThread);
+        at_stream = scope.Result();
+    }).join();
+    std::thread([&] {
+        const RealtimeThreadScope scope(*system_, RealtimeThreadLevel::kAboveStreamThread);
+        above = scope.Result();
+    }).join();
+    system_->Stop();
+    system_->Close();
+    Table(api_ + ": a consumer's thread at each level")
+        .Row("the stream's level", at_stream.Describe())
+        .Row("the level above", above.Describe())
+        .Print();
+
+    // Always an answer, and the stream's level is what JoinAudioThread gives (the test above).
+    EXPECT_FALSE(above.achieved.empty() && above.refused.empty());
+    EXPECT_EQ(above.is_joined, !above.achieved.empty());
+    // Windows' scheduler has a step above the stream's to give; macOS's time-constraint threads have none, and say so.
+    // (where the scheduler takes the thread at all: refused, the stream's level falls back to a time-critical
+    // priority that nothing is above, and the level above says so).
+    if (api_ == "Windows Audio" || api_ == "Windows Audio (Exclusive Mode)" || api_ == "ASIO")
+    {
+        EXPECT_TRUE(at_stream.is_joined) << at_stream.Describe();
+        if (at_stream.achieved == "MMCSS Pro Audio class")
+        {
+            EXPECT_TRUE(above.is_joined) << above.Describe();
+        }
+        else
+        {
+            EXPECT_NE(above.refused.find("MMCSS"), std::string::npos) << above.refused;
+        }
+    }
+    if (api_ == "CoreAudio")
+    {
+        EXPECT_TRUE(at_stream.is_joined) << at_stream.Describe();
+        EXPECT_FALSE(above.is_joined);
+        EXPECT_NE(above.refused.find("deadlines"), std::string::npos) << above.refused;
+    }
+}
+
+// ---- Each API: the stream thread's hook ----------------------------------------------------------------------------
+
+namespace
+{
+/**
+    A stream's callback that keeps what AudioCallback::StreamThreadStarted promises to be seen: the hooks counted, and
+    for each of the first two the thread it ran on beside the thread of the first block after it, with the blocks that
+    ran with no hook ahead of them in their Start. Nothing allocated on the audio thread; read once the stream has
+    stopped, as Stop promises no callback after it.
+*/
+class ThreadHookRecorder final : public AudioCallback
+{
+  public:
+    /** The message thread, while the stream is stopped: the next Start is the `start`th, counted from 1.
+        @param start  the Start about to be made */
+    void Starting(int start) noexcept
+    {
+        start_                  = start;
+        is_first_block_pending_ = true;
+    }
+
+    void Process(const float *const *, int, float *const *outputs, int output_channels, int frames, std::int64_t,
+                 bool) noexcept override
+    {
+        for (int c = 0; c < output_channels; ++c)
+        {
+            std::fill(outputs[c], outputs[c] + frames, 0.0f);
+        }
+        if (hooks_.load(std::memory_order_acquire) < start_)
+        {
+            ++blocks_without_a_hook_; // a block of this Start with no hook before it
+        }
+        else if (is_first_block_pending_)
+        {
+            is_first_block_pending_ = false;
+            if (start_ >= 1 && start_ <= 2)
+            {
+                first_block_threads_[static_cast<std::size_t>(start_ - 1)] = std::this_thread::get_id();
+            }
+        }
+        blocks_.fetch_add(1, std::memory_order_release);
+    }
+
+    void StreamFailed() noexcept override
+    {
+    }
+
+    void StreamThreadStarted() noexcept override
+    {
+        const int hooks = hooks_.load(std::memory_order_relaxed) + 1;
+        if (hooks <= 2)
+        {
+            hook_threads_[static_cast<std::size_t>(hooks - 1)] = std::this_thread::get_id();
+        }
+        hooks_.store(hooks, std::memory_order_release);
+    }
+
+    /** @return the hooks so far */
+    int hooks() const noexcept
+    {
+        return hooks_.load(std::memory_order_acquire);
+    }
+
+    /** @return the blocks so far */
+    std::int64_t blocks() const noexcept
+    {
+        return blocks_.load(std::memory_order_acquire);
+    }
+
+    /** @return the blocks that ran in a Start before that Start's hook */
+    int blocks_without_a_hook() const noexcept
+    {
+        return blocks_without_a_hook_;
+    }
+
+    /** @param start  0 or 1, the Start
+        @return       whether that Start's hook ran on the thread its first block ran on */
+    bool hook_ran_on_the_first_blocks_thread(std::size_t start) const noexcept
+    {
+        return hook_threads_[start] != std::thread::id() && hook_threads_[start] == first_block_threads_[start];
+    }
+
+  private:
+    std::atomic<int>               hooks_{0};                      ///< the hooks so far
+    std::atomic<std::int64_t>      blocks_{0};                     ///< the blocks so far
+    int                            start_{0};                      ///< the Start running, counted from 1
+    bool                           is_first_block_pending_{false}; ///< true until this Start's first hooked block
+    int                            blocks_without_a_hook_{0};      ///< blocks of a Start that ran before its hook
+    std::array<std::thread::id, 2> hook_threads_{};                ///< the first two hooks' threads
+    std::array<std::thread::id, 2> first_block_threads_{};         ///< the threads of each Start's first block after it
+};
+} // namespace
+
+TEST_P(AudioDevices, TellsTheCallbackItsThreadHasStartedBeforeTheFirstBlockOncePerStart)
+{
+    const TestDevice device = Find();
+    RECKLESS_NEED_TEST_DEVICE(device);
+    ThreadHookRecorder recorder;
+    const StreamCloser closer(*system_); // before the recorder goes, whatever fails
+    ASSERT_TRUE(system_->Open(RequestFor(device, false), recorder)) << system_->LastError();
+    std::int64_t blocks_before = 0;
+    for (int start = 1; start <= 2; ++start)
+    {
+        recorder.Starting(start);
+        ASSERT_TRUE(system_->Start()) << system_->LastError();
+        RunFor(device.settle_seconds + 0.4);
+        system_->Stop();
+        EXPECT_GT(recorder.blocks(), blocks_before) << "start " << start << " ran no block";
+        blocks_before = recorder.blocks();
+        EXPECT_EQ(recorder.hooks(), start) << "one hook a Start, never one between two blocks of it";
+    }
+    system_->Close();
+    Table(api_ + ": the stream thread's hook")
+        .Row("hooks over two starts", Str(recorder.hooks()))
+        .Row("blocks", Str(static_cast<int>(recorder.blocks())))
+        .Row("blocks with no hook ahead of them", Str(recorder.blocks_without_a_hook()))
+        .Row("each hook on its first block's thread",
+             recorder.hook_ran_on_the_first_blocks_thread(0) && recorder.hook_ran_on_the_first_blocks_thread(1) ? "yes"
+                                                                                                                : "no")
+        .Print();
+    EXPECT_EQ(recorder.blocks_without_a_hook(), 0);
+    EXPECT_TRUE(recorder.hook_ran_on_the_first_blocks_thread(0));
+    EXPECT_TRUE(recorder.hook_ran_on_the_first_blocks_thread(1));
+}
+
 // ---- Each API: the samples a loop carries back ---------------------------------------------------------------------
 
 TEST_P(AudioDevices, CarriesTheSamplesALoopBringsBack)
@@ -562,25 +758,25 @@ TEST_P(AudioDevices, CarriesTheSamplesALoopBringsBack)
                     {
                         level += static_cast<double>(in0[i]) * in0[i];
                     }
-                    double       best = 0.0;
-                    std::int64_t at   = 0;
+                    double       best_correlation = 0.0;
+                    std::int64_t at               = 0;
                     for (std::int64_t offset = 0; offset < 8192 && offset < static_cast<std::int64_t>(from); ++offset)
                     {
-                        if (const double c = correlation(from, offset); c > best)
+                        if (const double c = correlation(from, offset); c > best_correlation)
                         {
-                            best = c;
-                            at   = offset;
+                            best_correlation = c;
+                            at               = offset;
                         }
                     }
                     if (shown++ < 24)
                     {
-                        where.Row(std::string(by_output ? "output" : "input") + " block at " +
-                                      Str(static_cast<std::int64_t>(from)),
-                                  Fixed(here, 3) + ", " +
-                                      Fixed(10.0 * std::log10(level / static_cast<double>(block) + 1e-30), 1) +
-                                      " dB, " +
-                                      (best >= 0.5 ? "delay " + Str(at) + " (" + Fixed(best, 3) + ")"
-                                                   : std::string("nowhere")));
+                        where.Row(
+                            std::string(by_output ? "output" : "input") + " block at " +
+                                Str(static_cast<std::int64_t>(from)),
+                            Fixed(here, 3) + ", " +
+                                Fixed(10.0 * std::log10(level / static_cast<double>(block) + 1e-30), 1) + " dB, " +
+                                (best_correlation >= 0.5 ? "delay " + Str(at) + " (" + Fixed(best_correlation, 3) + ")"
+                                                         : std::string("nowhere")));
                     }
                 }
             }
@@ -1207,6 +1403,374 @@ TEST(MidiInputs, CarryWhatASequencerPortSendsButWhatTheCoresIgnore)
 }
 #endif
 
+#if defined(RECKLESS_AUDIO_TEST_ALSA_SEQ) || defined(__APPLE__)
+namespace
+{
+/** What an output open as `port` on `midi` sends, read back by `arrived` as the test's own destination receives it:
+    thirty messages sent latest first for times ahead, two for one time and one for a time already past, each judged
+    against the time it was sent for; then messages for later and the output closed before their time, none of which
+    may arrive after CloseAll returns.
+    @param midi     the system, `port` open on it
+    @param port     the port the test's destination was opened as
+    @param arrived  what the destination receives, each message with the time it left
+    @param api      the API's name, for the tables
+    @param is_scheduler_timed  whether the machine is one whose timing is a hypervisor's
+   (TestDevice::is_scheduler_timed, decided as the suite decides it for the API's audio): there the test's own clock
+   reads and wakes are late by milliseconds, so the median lateness is held to the millisecond and every message to 50
+   ms, and the close is judged only when the test closed in time and counts a message as after it only when it came 50
+   ms after. Real hardware is held to the strict bars: every message within the millisecond, and nothing at all after
+   the close. */
+void SendAndReadBack(reckless::audio::MidiSystem &midi, int port, Collected &arrived, const std::string &api,
+                     bool is_scheduler_timed)
+{
+    const std::uint8_t note[] = {0x90, 60, 100};
+    // Thirty messages 7 ms apart from 60 ms ahead, sent latest first; a note off sent after a note on for one time;
+    // one message for a time already past.
+    constexpr int                                                   kAhead = 30;
+    const std::int64_t                                              first  = NowNanoseconds() + 60'000'000;
+    std::vector<std::pair<std::int64_t, std::vector<std::uint8_t>>> want;
+    for (int i = kAhead - 1; i >= 0; --i)
+    {
+        const std::int64_t time    = first + static_cast<std::int64_t>(i) * 7'000'000;
+        const std::uint8_t bytes[] = {static_cast<std::uint8_t>(0x90 | (i % 16)), static_cast<std::uint8_t>(30 + i),
+                                      100};
+        ASSERT_TRUE(midi.Send(port, time, bytes, 3)) << i;
+        want.emplace_back(time, std::vector<std::uint8_t>(bytes, bytes + 3));
+    }
+    const std::int64_t tie       = first + 100'000'000;
+    const std::uint8_t tie_on[]  = {0x92, 90, 64};
+    const std::uint8_t tie_off[] = {0x82, 90, 0};
+    ASSERT_TRUE(midi.Send(port, tie, tie_on, 3));
+    ASSERT_TRUE(midi.Send(port, tie, tie_off, 3));
+    want.emplace_back(tie, std::vector<std::uint8_t>(tie_on, tie_on + 3));
+    want.emplace_back(tie, std::vector<std::uint8_t>(tie_off, tie_off + 3));
+    const std::uint8_t sysex[] = {0xF0, 0x7D, 0xF7};
+    EXPECT_FALSE(midi.Send(port, tie, sysex, 3)) << "system exclusive is not sent";
+    const std::int64_t past_sent = NowNanoseconds();
+    const std::uint8_t past[]    = {0xB0, 7, 99};
+    ASSERT_TRUE(midi.Send(port, past_sent - 10'000'000, past, 3));
+    want.emplace_back(past_sent, std::vector<std::uint8_t>(past, past + 3)); // due when it was sent
+    std::stable_sort(want.begin(), want.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+
+    const bool came = arrived.AwaitCount(static_cast<int>(want.size()));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const int counted = arrived.count();
+
+    // Messages for 80 to 89 ms ahead, and the output closed at 75 ms, once the sender has handed them to the platform
+    // a lead ahead and before their time: none of them arrives once CloseAll has returned.
+    const std::int64_t closing = NowNanoseconds();
+    for (int i = 0; i < 10; ++i)
+    {
+        const std::uint8_t later[] = {0x80, static_cast<std::uint8_t>(i), 0};
+        ASSERT_TRUE(midi.Send(port, closing + 80'000'000 + i * 1'000'000, later, 3));
+    }
+    std::this_thread::sleep_until(
+        std::chrono::steady_clock::time_point(std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::nanoseconds(closing + 75'000'000))));
+    const std::int64_t close_began = NowNanoseconds();
+    midi.CloseAll();
+    const std::int64_t closed   = NowNanoseconds();
+    const int          at_close = arrived.count();
+    EXPECT_FALSE(midi.Send(port, NowNanoseconds(), note, 3)) << "closed";
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    // On a scheduler-timed machine a message arriving just after CloseAll returned may have left before it, and been
+    // read late: it counts only when it came 50 ms after. And the claim is judged only if the close began before the
+    // first of the later messages was due, less a millisecond: a test thread woken late closed too late to say.
+    constexpr std::int64_t kHypervisorSlack = 50'000'000;
+    const std::int64_t     first_later      = closing + 80'000'000;
+    const bool             is_close_judged  = !is_scheduler_timed || close_began < first_later - 1'000'000;
+    int                    after_close      = 0;
+    for (int i = at_close; i < std::min(arrived.count(), Collected::kMost); ++i)
+    {
+        if (!is_scheduler_timed || arrived.time_at(i) > closed + kHypervisorSlack)
+        {
+            ++after_close;
+        }
+    }
+
+    Table               result(api + ": what left, against its time");
+    std::vector<double> lateness;
+    for (int i = 0; i < std::min(counted, Collected::kMost); ++i)
+    {
+        std::string bytes;
+        for (const std::uint8_t b : arrived.message_at(i))
+        {
+            char hex[4];
+            std::snprintf(hex, sizeof hex, "%02X ", b);
+            bytes += hex;
+        }
+        std::string late = "-";
+        if (i < static_cast<int>(want.size()))
+        {
+            lateness.push_back(static_cast<double>(arrived.time_at(i) - want[static_cast<std::size_t>(i)].first) *
+                               1e-3);
+            late = Fixed(lateness.back(), 1) + " us after its time";
+        }
+        result.Row("message " + Str(i + 1), bytes + late);
+    }
+    std::vector<double> sorted = lateness;
+    std::sort(sorted.begin(), sorted.end());
+    if (!sorted.empty())
+    {
+        result.Row("lateness", "median " + Fixed(sorted[sorted.size() / 2], 1) + " us, earliest " +
+                                   Fixed(sorted.front(), 1) + " us, latest " + Fixed(sorted.back(), 1) + " us");
+    }
+    result.Row("after the output closed",
+               Str(after_close) + " messages" +
+                   (is_scheduler_timed ? " (counted from 50 ms after CloseAll returned)" : ""));
+    result.Row("the close began", Fixed(static_cast<double>(close_began - first_later) * 1e-3, 1) +
+                                      " us from the first later message's time" +
+                                      (is_close_judged ? "" : ": too late to judge what left after it"));
+    result
+        .Row("held to", is_scheduler_timed
+                            ? "a scheduler-timed machine's bars: median within 1 ms, each within 50 ms, none 1 ms "
+                              "early; the close judged only when it began in time"
+                            : "real hardware's bars: each within 1 ms of its time (a poll period more for one "
+                              "sent for a time past), none 1 ms early, nothing after the close")
+        .Print();
+
+    ASSERT_TRUE(came) << "the messages did not all arrive";
+    ASSERT_EQ(counted, static_cast<int>(want.size())) << "every message sent, and nothing else";
+    // The one sent for a time already past waits for the sender's next look at its queue, since a Send cannot wake it:
+    // a poll period, then the platform's own scheduling.
+    const double past_bound = static_cast<double>(reckless::audio::kMidiSenderPollNanoseconds) * 1e-3 + 1000.0;
+    for (int i = 0; i < counted; ++i)
+    {
+        EXPECT_EQ(arrived.message_at(i), want[static_cast<std::size_t>(i)].second) << "message " << i + 1;
+        const bool is_past = want[static_cast<std::size_t>(i)].first == past_sent;
+        EXPECT_GE(lateness[static_cast<std::size_t>(i)], -1000.0) << "message " << i + 1 << " left early";
+        if (is_scheduler_timed)
+        {
+            EXPECT_LE(lateness[static_cast<std::size_t>(i)], 50'000.0)
+                << "message " << i + 1 << " left more than 50 ms after its time, past any hypervisor's delay";
+        }
+        else
+        {
+            EXPECT_LE(lateness[static_cast<std::size_t>(i)], is_past ? past_bound : 1000.0)
+                << "message " << i + 1
+                << (is_past ? ", sent for a time past, did not leave at once"
+                            : " left more than a millisecond after its time");
+        }
+    }
+    if (is_scheduler_timed && !sorted.empty())
+    {
+        EXPECT_LE(sorted[sorted.size() / 2], 1000.0) << "the median message left more than a millisecond late";
+    }
+    if (is_close_judged)
+    {
+        EXPECT_EQ(after_close, 0) << "a message left after CloseAll";
+    }
+    else
+    {
+        std::printf(
+            "The close is not judged: it began %.1f us after the first later message's time less a millisecond, "
+            "the test thread woken late.\n",
+            static_cast<double>(close_began - (first_later - 1'000'000)) * 1e-3);
+    }
+}
+} // namespace
+#endif
+
+#if defined(RECKLESS_AUDIO_TEST_ALSA_SEQ)
+namespace
+{
+/** A sequencer client of the test's own with one port that can be written to and subscribed to, and a thread that
+    reads what reaches it, each message decoded to bytes and stamped with NowNanoseconds as it arrives, into a sink. */
+class TestDestination
+{
+  public:
+    explicit TestDestination(reckless::audio::MidiSink &sink) : sink_(sink)
+    {
+        if (snd_seq_open(&seq_, "default", SND_SEQ_OPEN_INPUT, SND_SEQ_NONBLOCK) < 0)
+        {
+            seq_ = nullptr;
+            return;
+        }
+        snd_seq_set_client_name(seq_, "Reckless test destination");
+        port_ = snd_seq_create_simple_port(seq_, "in", SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE,
+                                           SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION);
+        if (port_ < 0 || snd_midi_event_new(64, &coder_) < 0)
+        {
+            return;
+        }
+        snd_midi_event_no_status(coder_, 1);
+        reader_ = std::thread([this] { Read(); });
+    }
+
+    ~TestDestination()
+    {
+        stop_.store(true);
+        if (reader_.joinable())
+        {
+            reader_.join();
+        }
+        if (coder_ != nullptr)
+        {
+            snd_midi_event_free(coder_);
+        }
+        if (seq_ != nullptr)
+        {
+            snd_seq_close(seq_);
+        }
+    }
+
+    TestDestination(const TestDestination &)            = delete;
+    TestDestination &operator=(const TestDestination &) = delete;
+
+    bool made() const noexcept
+    {
+        return reader_.joinable();
+    }
+
+    /** The name the layer lists the port under: "<client>:<port> <client number>:<port number>". */
+    std::string Name() const
+    {
+        return "Reckless test destination:in " + std::to_string(snd_seq_client_id(seq_)) + ":" + std::to_string(port_);
+    }
+
+  private:
+    /** Until told to stop: poll a millisecond at a time, and every event that has come handed on as bytes. */
+    void Read()
+    {
+        const int           count = snd_seq_poll_descriptors_count(seq_, POLLIN);
+        std::vector<pollfd> descriptors(static_cast<std::size_t>(std::max(count, 0)));
+        snd_seq_poll_descriptors(seq_, descriptors.data(), static_cast<unsigned int>(descriptors.size()), POLLIN);
+        std::uint8_t bytes[64];
+        while (!stop_.load())
+        {
+            if (snd_seq_event_input_pending(seq_, 1) <= 0)
+            {
+                poll(descriptors.data(), static_cast<nfds_t>(descriptors.size()), 1);
+                continue;
+            }
+            snd_seq_event_t *event = nullptr;
+            if (snd_seq_event_input(seq_, &event) < 0 || event == nullptr)
+            {
+                continue;
+            }
+            const std::int64_t now  = NowNanoseconds();
+            const long         size = snd_midi_event_decode(coder_, bytes, sizeof bytes, event);
+            if (size > 0)
+            {
+                sink_.Arrived(event->source.port, now, bytes, static_cast<int>(size));
+            }
+        }
+    }
+
+    reckless::audio::MidiSink &sink_;
+    snd_seq_t                 *seq_{nullptr};
+    int                        port_{-1};
+    snd_midi_event_t          *coder_{nullptr};
+    std::atomic<bool>          stop_{false};
+    std::thread                reader_;
+};
+
+/** The sequencer's queue clock against NowNanoseconds' clock: the steady clock at the queue's zero, the least of a few
+    reads. */
+std::int64_t TestQueueZero(snd_seq_t *seq, int queue)
+{
+    snd_seq_queue_status_t *status = nullptr;
+    snd_seq_queue_status_alloca(&status);
+    std::int64_t zero = std::numeric_limits<std::int64_t>::max();
+    for (int i = 0; i < 8; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+        const std::int64_t before = NowNanoseconds();
+        snd_seq_get_queue_status(seq, queue, status);
+        const std::int64_t         after = NowNanoseconds();
+        const snd_seq_real_time_t *real  = snd_seq_queue_status_get_real_time(status);
+        zero = std::min(zero, before + (after - before) / 2 -
+                                  (static_cast<std::int64_t>(real->tv_sec) * 1000000000 + real->tv_nsec));
+    }
+    return zero;
+}
+} // namespace
+
+TEST(MidiOutputs, LeaveThroughTheSequencerWithinAMillisecondOfTheirTimesInTheirOrder)
+{
+    // The sequencer's own loop, no hardware: a client of the test's own with a port that can be written to, found by
+    // its name and opened as an output; messages sent latest first for times ahead, two for one time, and one for a
+    // time already past; each read back as it arrives. Then messages for later, the output closed before their time,
+    // and nothing arrives. Only the test's own port is ever connected to.
+    Collected       arrived;
+    TestDestination destination(arrived);
+    const bool      required = std::find(RequiredApis().begin(), RequiredApis().end(), "ALSA") != RequiredApis().end();
+    if (!destination.made())
+    {
+        if (required)
+        {
+            FAIL() << "ALSA is required (RECKLESS_AUDIO_REQUIRE) and its sequencer would not open: is snd-seq loaded?";
+        }
+        GTEST_SKIP() << "ALSA's sequencer would not open: no snd-seq in this kernel";
+    }
+    const auto                     midi    = reckless::audio::MakeMidiSystem("Reckless MIDI test");
+    const std::vector<std::string> outputs = midi->Outputs();
+    Table                          table("ALSA sequencer: the outputs");
+    for (const std::string &output : outputs)
+    {
+        table.Row(output, "");
+    }
+    table.Print();
+    ASSERT_NE(std::find(outputs.begin(), outputs.end(), destination.Name()), outputs.end())
+        << "the test's port, listed as " << destination.Name();
+
+    const std::uint8_t note[] = {0x90, 60, 100};
+    EXPECT_FALSE(midi->OpenOutput("Reckless: no such MIDI output", 0));
+    EXPECT_NE(midi->LastError().find("Reckless: no such MIDI output"), std::string::npos) << midi->LastError();
+    EXPECT_FALSE(midi->OpenOutput(destination.Name(), reckless::audio::kMidiOutputPorts)) << "no such port number";
+    EXPECT_FALSE(midi->Send(5, NowNanoseconds(), note, 3)) << "not open";
+
+    // Found by its name with other numbers after it, as a device plugged in again comes back.
+    ASSERT_TRUE(midi->OpenOutput("Reckless test destination:in 999:9", 5)) << midi->LastError();
+    const std::vector<std::string> outputs_open = midi->Outputs();
+    for (const std::string &output : outputs_open)
+    {
+        EXPECT_EQ(output.find("Reckless MIDI test"), std::string::npos) << "the system's own port listed: " << output;
+    }
+    const std::vector<std::string> inputs = midi->Inputs();
+    for (const std::string &input : inputs)
+    {
+        EXPECT_EQ(input.find("Reckless MIDI test"), std::string::npos) << "the system's own port listed: " << input;
+    }
+
+    SendAndReadBack(*midi, 5, arrived, "ALSA sequencer", false); // never a hosted runner: CI's Linux has no sequencer
+}
+
+TEST(MidiOutputs, TheSequencersQueueClockKeepsToTheSteadyClock)
+{
+    // What the ALSA output's one measurement of the clocks at its open rests on: a queue of the test's own, its zero on
+    // the steady clock measured at the start and again RECKLESS_MIDI_CLOCK_SECONDS later (3 by default; 60 was
+    // measured by hand).
+    snd_seq_t *seq = nullptr;
+    if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_OUTPUT, 0) < 0)
+    {
+        if (std::find(RequiredApis().begin(), RequiredApis().end(), "ALSA") != RequiredApis().end())
+        {
+            FAIL() << "ALSA is required (RECKLESS_AUDIO_REQUIRE) and its sequencer would not open: is snd-seq loaded?";
+        }
+        GTEST_SKIP() << "ALSA's sequencer would not open: no snd-seq in this kernel";
+    }
+    snd_seq_set_client_name(seq, "Reckless test clock");
+    const int queue = snd_seq_alloc_queue(seq);
+    ASSERT_GE(queue, 0);
+    snd_seq_start_queue(seq, queue, nullptr);
+    snd_seq_drain_output(seq);
+    const std::string  asked   = Environment("RECKLESS_MIDI_CLOCK_SECONDS");
+    const int          seconds = asked.empty() ? 3 : std::max(1, std::atoi(asked.c_str()));
+    const std::int64_t start   = TestQueueZero(seq, queue);
+    std::this_thread::sleep_for(std::chrono::seconds(seconds));
+    const std::int64_t end = TestQueueZero(seq, queue);
+    snd_seq_free_queue(seq, queue);
+    snd_seq_close(seq);
+    const double moved = static_cast<double>(end - start) * 1e-3;
+    Table("ALSA sequencer: its queue clock against the steady clock")
+        .Row("over", Str(seconds) + " s")
+        .Row("the queue's zero moved", Fixed(moved, 1) + " us")
+        .Print();
+    EXPECT_LE(std::abs(moved), 100.0) << "the queue's clock drifts from the steady clock";
+}
+#endif
+
 #if defined(__APPLE__)
 TEST(MidiInputs, CarryWhatACoreMidiSourceSendsButWhatTheCoresIgnore)
 {
@@ -1300,7 +1864,74 @@ TEST(MidiInputs, CarryWhatACoreMidiSourceSendsButWhatTheCoresIgnore)
     EXPECT_EQ(sink.count(), counted) << "a message reached the sink after CloseAll";
     EXPECT_EQ(nothing.count(), 0);
 }
+
+TEST(MidiOutputs, LeaveThroughCoreMidiWithinAMillisecondOfTheirTimesInTheirOrder)
+{
+    // A virtual destination of the test's own on MIDI 1.0's protocol: listed by its name, opened as an output, and sent
+    // stamped messages, each judged by the time it is due at the destination (DeviceRig.h, PrivateMidiDestination).
+    // Only the test's own destination is ever sent to.
+    const std::string                             name = "Reckless test destination";
+    Collected                                     arrived;
+    reckless::audio::test::PrivateMidiDestination destination(name, arrived);
+    if (!destination.made())
+    {
+        if (std::find(RequiredApis().begin(), RequiredApis().end(), "CoreAudio") != RequiredApis().end())
+        {
+            FAIL() << "CoreAudio is required and CoreMIDI would not make a destination: " << destination.why();
+        }
+        GTEST_SKIP() << "CoreMIDI would not make a destination: " << destination.why();
+    }
+    const auto               midi = reckless::audio::MakeMidiSystem("Reckless MIDI test");
+    std::vector<std::string> outputs;
+    for (int i = 0; i < 100 && std::find(outputs.begin(), outputs.end(), name) == outputs.end(); ++i)
+    {
+        outputs = midi->Outputs(); // a destination made is listed at once, but give CoreMIDI its moment
+        if (std::find(outputs.begin(), outputs.end(), name) == outputs.end())
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    Table table("CoreMIDI: the outputs");
+    for (const std::string &output : outputs)
+    {
+        table.Row(output, "");
+    }
+    table.Print();
+    ASSERT_NE(std::find(outputs.begin(), outputs.end(), name), outputs.end()) << "the test's destination, as " << name;
+    EXPECT_FALSE(midi->OpenOutput("Reckless: no such MIDI output", 0));
+    EXPECT_NE(midi->LastError().find("Reckless: no such MIDI output"), std::string::npos) << midi->LastError();
+    ASSERT_TRUE(midi->OpenOutput(name, 5)) << midi->LastError();
+    // Scheduler-timed as the suite decides it for CoreAudio's test device: a hosted runner's virtual machine.
+    const auto audio              = reckless::audio::MakeAudioSystem("CoreAudio");
+    const bool is_scheduler_timed = audio != nullptr && MakeRig("CoreAudio")->Find(audio->Devices()).is_scheduler_timed;
+    SendAndReadBack(*midi, 5, arrived, "CoreMIDI", is_scheduler_timed);
+}
 #endif
+
+TEST(MidiOutputs, RefuseANameThatIsNowhereAPortOutOfRangeAndAPortNotOpen)
+{
+    // On every platform's back end, with nothing opened: the outputs listed (never opened), a name that is nowhere
+    // refused with the error naming it, a port number past the table refused, and a Send to a port not open refused.
+    const auto midi = reckless::audio::MakeMidiSystem("Reckless MIDI test");
+    ASSERT_NE(midi, nullptr);
+    Table table("MIDI: the outputs");
+    for (const std::string &output : midi->Outputs())
+    {
+        table.Row(output, "");
+    }
+    table.Print();
+    EXPECT_FALSE(midi->OpenOutput("Reckless: no such MIDI output", 0));
+    EXPECT_NE(midi->LastError().find("Reckless: no such MIDI output"), std::string::npos) << midi->LastError();
+    EXPECT_FALSE(midi->OpenOutput("Reckless: no such MIDI output", reckless::audio::kMidiOutputPorts));
+    EXPECT_FALSE(midi->OpenOutput("Reckless: no such MIDI output", -1));
+    const std::uint8_t note[] = {0x90, 60, 100};
+    for (int port = 0; port < reckless::audio::kMidiOutputPorts; ++port)
+    {
+        EXPECT_FALSE(midi->Send(port, NowNanoseconds(), note, 3)) << "port " << port << " is not open";
+    }
+    EXPECT_FALSE(midi->Send(-1, NowNanoseconds(), note, 3));
+    midi->CloseAll();
+}
 
 TEST(MidiInputs, CarryWhatAPersonPlaysOnAKeyboard)
 {
@@ -1403,6 +2034,499 @@ TEST(MidiInputs, CarryWhatAPersonPlaysOnAKeyboard)
         }
     }
 }
+
+// ---- ALSA: the device reservation, on the loopback card and a bus of the suite's own --------------------------------
+
+#if defined(RECKLESS_AUDIO_TEST_RESERVATION)
+namespace
+{
+/** Points the process's session bus address at a socket nothing listens on for the whole run, so that no case in this
+    suite can reach the desktop's bus - and with it the desktop's sound cards - whatever it asks for. The reservation
+    cases point it at a daemon of their own for their length. */
+class NoDesktopBus final : public ::testing::Environment
+{
+  public:
+    void SetUp() override
+    {
+        setenv("DBUS_SESSION_BUS_ADDRESS", DeadBusAddress().c_str(), 1);
+        // And the sound server's: the restore reads the desktop's nodes, which no case here may touch.
+        setenv("PULSE_SERVER", ("unix:" + (reckless::test::ProcessScratch() / "no-sound-server").string()).c_str(), 1);
+    }
+};
+
+const ::testing::Environment *const kNoDesktopBus = ::testing::AddGlobalTestEnvironment(new NoDesktopBus);
+
+/** The loopback card's number, -1 where there is none. */
+int LoopbackCard()
+{
+    return snd_card_get_index("Loopback");
+}
+
+/** Whether this process has any of the loopback's playback substreams open: another session's program may be using
+    other substreams of the shared card, so the test asks about itself, not whether the card is idle.
+    @param card  the card's number
+    @return      true when a substream's `owner_pid` is this process */
+bool ThisProcessHasLoopbackOpen(int card)
+{
+    for (int substream = 0; substream < 8; ++substream)
+    {
+        const auto owner = reckless::audio::busy::Field("/proc/asound/card" + std::to_string(card) + "/pcm0p/sub" +
+                                                            std::to_string(substream) + "/status",
+                                                        "owner_pid");
+        if (owner && *owner == std::to_string(getpid()))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+TEST_P(AudioDevices, HoldsTheCardsReservationForAsLongAsItsStreamIsOpen)
+{
+    if (api_ != "ALSA")
+    {
+        GTEST_SKIP() << "the device reservation is ALSA's";
+    }
+    const TestDevice device = Find();
+    RECKLESS_NEED_TEST_DEVICE(device);
+    const int card = LoopbackCard();
+    if (card < 0)
+    {
+        GTEST_SKIP() << "the test device is not the loopback card (RECKLESS_ALSA_DEVICE names an interface)";
+    }
+    PrivateBusDaemon daemon;
+    if (daemon.Address().empty())
+    {
+        GTEST_SKIP() << daemon.Why();
+    }
+    const ScopedBusAddress address(daemon.Address());
+    OtherProgram           observer(daemon.Address(), 998, "Observer", 0, OtherAnswer::kRefuses);
+    const std::string      service = reckless::audio::reservation::ServiceName(card);
+
+    StreamRequest request                = RequestFor(device, false);
+    request.reservation_application_name = "Reckless Test";
+    Recorder recorder(0, device.channels, Recorder::Play::kSilence);
+
+    EXPECT_TRUE(observer.OwnerOf(service).empty());
+    ASSERT_TRUE(system_->Open(request, recorder)) << system_->LastError();
+    EXPECT_FALSE(observer.OwnerOf(service).empty()) << "the card's name is held while the stream is open";
+    EXPECT_EQ(observer.ReadProperty(service, card, "ApplicationName"), "Reckless Test");
+    EXPECT_TRUE(system_->Format().reserved_from.empty()) << "the card was free: nobody released it";
+    system_->Close();
+    EXPECT_TRUE(observer.OwnerOf(service).empty()) << "and given back at Close";
+
+    // A system destroyed with its stream still open gives the name back too, after its PCMs.
+    ASSERT_TRUE(system_->Open(request, recorder)) << system_->LastError();
+    EXPECT_FALSE(observer.OwnerOf(service).empty());
+    system_.reset();
+    EXPECT_TRUE(observer.OwnerOf(service).empty());
+    system_ = reckless::audio::MakeAudioSystem(api_);
+}
+
+TEST_P(AudioDevices, ReservesNothingUnlessAskedTo)
+{
+    if (api_ != "ALSA")
+    {
+        GTEST_SKIP() << "the device reservation is ALSA's";
+    }
+    const TestDevice device = Find();
+    RECKLESS_NEED_TEST_DEVICE(device);
+    const int card = LoopbackCard();
+    if (card < 0)
+    {
+        GTEST_SKIP() << "the test device is not the loopback card";
+    }
+    PrivateBusDaemon daemon;
+    if (daemon.Address().empty())
+    {
+        GTEST_SKIP() << daemon.Why();
+    }
+    const ScopedBusAddress address(daemon.Address());
+    OtherProgram           observer(daemon.Address(), 998, "Observer", 0, OtherAnswer::kRefuses);
+
+    StreamRequest request = RequestFor(device, false); // the name left empty: the shipped behavior
+    Recorder      recorder(0, device.channels, Recorder::Play::kSilence);
+    ASSERT_TRUE(system_->Open(request, recorder)) << system_->LastError();
+    EXPECT_TRUE(observer.OwnerOf(reckless::audio::reservation::ServiceName(card)).empty())
+        << "a stream opened with no application name requests no name from the bus";
+    system_->Close();
+}
+
+TEST_P(AudioDevices, IsRefusedWithoutTheCardBeingOpenedWhenItsHolderWillNotRelease)
+{
+    if (api_ != "ALSA")
+    {
+        GTEST_SKIP() << "the device reservation is ALSA's";
+    }
+    const TestDevice device = Find();
+    RECKLESS_NEED_TEST_DEVICE(device);
+    const int card = LoopbackCard();
+    if (card < 0)
+    {
+        GTEST_SKIP() << "the test device is not the loopback card";
+    }
+    PrivateBusDaemon daemon;
+    if (daemon.Address().empty())
+    {
+        GTEST_SKIP() << daemon.Why();
+    }
+    const ScopedBusAddress address(daemon.Address());
+    StreamRequest          request       = RequestFor(device, false);
+    request.reservation_application_name = "Reckless Test";
+    Recorder recorder(0, device.channels, Recorder::Play::kSilence);
+    {
+        OtherProgram jack(daemon.Address(), card, "Jack audio server", INT32_MAX, OtherAnswer::kRefuses);
+        ASSERT_TRUE(jack.IsOwner());
+        EXPECT_FALSE(system_->Open(request, recorder));
+        EXPECT_EQ(system_->LastError(),
+                  "'" + std::string(device.output) +
+                      "' would not open on ALSA: Jack audio server is using it and would not release it");
+        EXPECT_FALSE(ThisProcessHasLoopbackOpen(card)) << "the PCM was never opened";
+        EXPECT_EQ(jack.Asked(), 1);
+    }
+    {
+        OtherProgram nameless(daemon.Address(), card, "", INT32_MAX, OtherAnswer::kRefuses);
+        ASSERT_TRUE(nameless.IsOwner());
+        EXPECT_FALSE(system_->Open(request, recorder));
+        EXPECT_EQ(system_->LastError(), "'" + std::string(device.output) +
+                                            "' would not open on ALSA: another program has reserved it and would not "
+                                            "release it");
+    }
+    // The holder gone, the same request opens.
+    EXPECT_TRUE(system_->Open(request, recorder)) << system_->LastError();
+    system_->Close();
+}
+
+TEST_P(AudioDevices, TakesTheLoopbackCardFromAHolderThatYieldsAndSaysWhoYielded)
+{
+    if (api_ != "ALSA")
+    {
+        GTEST_SKIP() << "the device reservation is ALSA's";
+    }
+    const TestDevice device = Find();
+    RECKLESS_NEED_TEST_DEVICE(device);
+    const int card = LoopbackCard();
+    if (card < 0)
+    {
+        GTEST_SKIP() << "the test device is not the loopback card";
+    }
+    PrivateBusDaemon daemon;
+    if (daemon.Address().empty())
+    {
+        GTEST_SKIP() << daemon.Why();
+    }
+    const ScopedBusAddress address(daemon.Address());
+    OtherProgram           desktop(daemon.Address(), card, "WirePlumber", -20, OtherAnswer::kYieldsIfLower);
+    ASSERT_TRUE(desktop.IsOwner());
+    StreamRequest request                = RequestFor(device, false);
+    request.reservation_application_name = "Reckless Test";
+    Recorder recorder(0, device.channels, Recorder::Play::kSilence);
+    ASSERT_TRUE(system_->Open(request, recorder)) << system_->LastError();
+    EXPECT_EQ(system_->Format().reserved_from, "WirePlumber");
+    EXPECT_EQ(desktop.Asked(), 1);
+    system_->Close();
+    EXPECT_TRUE(system_->Format().reserved_from.empty());
+}
+
+TEST_P(AudioDevices, ReservesNothingForAPluginPcm)
+{
+    if (api_ != "ALSA")
+    {
+        GTEST_SKIP() << "the device reservation is ALSA's";
+    }
+    const auto devices = system_->Devices();
+    const int  index = reckless::audio::FindDevice(devices, "Default ALSA Device", reckless::audio::Direction::kOutput);
+    if (index < 0)
+    {
+        GTEST_SKIP() << "ALSA lists no default device here";
+    }
+    PrivateBusDaemon daemon;
+    if (daemon.Address().empty())
+    {
+        GTEST_SKIP() << daemon.Why();
+    }
+    const ScopedBusAddress address(daemon.Address());
+    OtherProgram           observer(daemon.Address(), 998, "Observer", 0, OtherAnswer::kRefuses);
+    StreamRequest          request;
+    request.output_device                = "Default ALSA Device";
+    request.output_count                 = 1;
+    request.sample_rate                  = devices[static_cast<std::size_t>(index)].DefaultSampleRate();
+    request.block_size                   = 256;
+    request.client_name                  = kClient;
+    request.reservation_application_name = "Reckless Test";
+    Recorder recorder(0, 1, Recorder::Play::kSilence);
+    // Opened and closed, never started: a silent client for a moment, nothing played.
+    if (system_->Open(request, recorder))
+    {
+        for (int card = 0; card < 8; ++card)
+        {
+            EXPECT_TRUE(observer.OwnerOf(reckless::audio::reservation::ServiceName(card)).empty())
+                << "a plugin PCM is no card: Audio" << card;
+        }
+        system_->Close();
+    }
+    else
+    {
+        GTEST_SKIP() << "the default device would not open here: " << system_->LastError();
+    }
+}
+
+TEST_P(AudioDevices, ListsALoopbackDeviceHeldByAnotherProcessAsBusyWithItsChannelsAndItsHolder)
+{
+    if (api_ != "ALSA")
+    {
+        GTEST_SKIP() << "a busy device is listed by ALSA's back end";
+    }
+    const TestDevice device = Find();
+    RECKLESS_NEED_TEST_DEVICE(device);
+    const int card = LoopbackCard();
+    if (card < 0)
+    {
+        GTEST_SKIP() << "the test device is not the loopback card";
+    }
+    using reckless::audio::Direction;
+    const auto find = [this] {
+        const std::vector<DeviceInfo> devices = system_->Devices();
+        const int index = reckless::audio::FindDevice(devices, AlsaRig::kPlayback, Direction::kOutput);
+        return index < 0 ? DeviceInfo{} : devices[static_cast<std::size_t>(index)];
+    };
+    const DeviceInfo free_listing = find();
+    ASSERT_EQ(free_listing.name, AlsaRig::kPlayback);
+    if (free_listing.is_busy)
+    {
+        GTEST_SKIP() << "another program has the loopback's first device open (" << free_listing.busy_holder
+                     << "): the shared card is not free to be held by this case";
+    }
+    EXPECT_TRUE(free_listing.busy_holder.empty());
+
+    // Every substream of device 0's playback held open by a child process, as a desktop's stream would hold a card's.
+    int ready[2];
+    ASSERT_EQ(pipe(ready), 0);
+    const pid_t child = fork();
+    if (child == 0)
+    {
+        std::vector<snd_pcm_t *> held;
+        for (int substream = 0; substream < 8; ++substream)
+        {
+            snd_pcm_t        *pcm  = nullptr;
+            const std::string name = "hw:" + std::to_string(card) + ",0," + std::to_string(substream);
+            if (snd_pcm_open(&pcm, name.c_str(), SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK) != 0)
+            {
+                continue; // another program's
+            }
+            held.push_back(pcm);
+        }
+        const char mark = static_cast<char>(held.size()); // how many it holds: 8 on a card nobody else uses
+        [[maybe_unused]] const ssize_t written = write(ready[1], &mark, 1);
+        pause();
+        _exit(0);
+    }
+    ASSERT_GT(child, 0);
+    char mark = 0;
+    ASSERT_EQ(read(ready[0], &mark, 1), 1);
+    // The loopback card is shared with whatever else runs on the machine: a child that holds the substreams the others
+    // do not still makes the device busy, but the holder named is then whichever process has the first of them.
+    const bool        is_whole   = mark == 8;
+    const std::string child_name = reckless::audio::busy::FirstLine("/proc/" + std::to_string(child) + "/comm");
+    const auto        let_go     = [&] {
+        kill(child, SIGKILL);
+        waitpid(child, nullptr, 0);
+        close(ready[0]);
+        close(ready[1]);
+    };
+    if (mark == 0)
+    {
+        let_go();
+        GTEST_SKIP() << "the child could open no substream of the loopback: another program has them all";
+    }
+    const DeviceInfo busy_listing = find();
+    if (!busy_listing.is_busy && !is_whole)
+    {
+        let_go();
+        GTEST_SKIP() << "another program holds some of the loopback's substreams and the child could not hold the rest";
+    }
+    EXPECT_EQ(busy_listing.name, AlsaRig::kPlayback) << "a busy device stays listed, and so selectable";
+    EXPECT_TRUE(busy_listing.is_busy);
+    EXPECT_FALSE(busy_listing.busy_holder.empty());
+    if (is_whole)
+    {
+        EXPECT_EQ(busy_listing.busy_holder, child_name);
+    }
+    EXPECT_EQ(busy_listing.output_channels, free_listing.output_channels) << "its channels as when it was free";
+    EXPECT_EQ(busy_listing.sample_rates, free_listing.sample_rates);
+
+    let_go();
+    const DeviceInfo after = find();
+    EXPECT_FALSE(after.is_busy) << "read fresh at every listing: free again once the child is gone";
+    EXPECT_TRUE(after.busy_holder.empty());
+
+    // This process's own stream on it is no one else's: not busy to itself.
+    StreamRequest request = RequestFor(device, false);
+    Recorder      recorder(0, device.channels, Recorder::Play::kSilence);
+    ASSERT_TRUE(system_->Open(request, recorder)) << system_->LastError();
+    EXPECT_FALSE(find().is_busy);
+    system_->Close();
+}
+
+TEST_P(AudioDevices, KeepsADeviceListedBusyAtFirstInTheListOnceItsReservedStreamHoldsIt)
+{
+    if (api_ != "ALSA")
+    {
+        GTEST_SKIP() << "a busy device is listed by ALSA's back end";
+    }
+    const TestDevice device = Find();
+    RECKLESS_NEED_TEST_DEVICE(device);
+    const int card = LoopbackCard();
+    if (card < 0)
+    {
+        GTEST_SKIP() << "the test device is not the loopback card";
+    }
+    PrivateBusDaemon daemon;
+    if (daemon.Address().empty())
+    {
+        GTEST_SKIP() << daemon.Why();
+    }
+    using reckless::audio::Direction;
+    const auto find = [this] {
+        const std::vector<DeviceInfo> devices = system_->Devices();
+        const int index = reckless::audio::FindDevice(devices, AlsaRig::kPlayback, Direction::kOutput);
+        return index < 0 ? DeviceInfo{} : devices[static_cast<std::size_t>(index)];
+    };
+    const DeviceInfo free_listing = find();
+    ASSERT_EQ(free_listing.name, AlsaRig::kPlayback);
+    if (free_listing.is_busy)
+    {
+        GTEST_SKIP() << "another program has the loopback's first device open: the shared card is not free";
+    }
+
+    // A desktop's stream on every substream, as it would be at the program's first listing, and the desktop's session
+    // manager yielding the card with its PCM closing a moment after the answer (4 ms measured).
+    int ready[2];
+    ASSERT_EQ(pipe(ready), 0);
+    const pid_t child = fork();
+    if (child == 0)
+    {
+        int held = 0;
+        for (int substream = 0; substream < 8; ++substream)
+        {
+            snd_pcm_t        *pcm  = nullptr;
+            const std::string name = "hw:" + std::to_string(card) + ",0," + std::to_string(substream);
+            if (snd_pcm_open(&pcm, name.c_str(), SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK) == 0)
+            {
+                // Configured, as a sound server's open stream is: /proc then says how many channels it runs.
+                snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2, 48000, 1, 100000);
+                ++held;
+            }
+        }
+        const char                     mark    = static_cast<char>(held);
+        [[maybe_unused]] const ssize_t written = write(ready[1], &mark, 1);
+        pause();
+        _exit(0);
+    }
+    ASSERT_GT(child, 0);
+    char mark = 0;
+    ASSERT_EQ(read(ready[0], &mark, 1), 1);
+    const auto let_go = [&] {
+        kill(child, SIGKILL);
+        waitpid(child, nullptr, 0);
+        close(ready[0]);
+        close(ready[1]);
+    };
+
+    struct Reaper
+    {
+        pid_t child;
+
+        ~Reaper()
+        {
+            kill(child, SIGKILL);
+            waitpid(child, nullptr, 0);
+        }
+    } reaper{child}; // whatever the case's verdict, the child does not outlive it holding the shared card
+
+    if (mark != 8)
+    {
+        let_go();
+        GTEST_SKIP() << "another program holds some of the loopback's substreams";
+    }
+    const ScopedBusAddress address(daemon.Address());
+    OtherProgram           desktop(daemon.Address(), card, "WirePlumber", -20, OtherAnswer::kYieldsIfLower);
+    desktop.SetOnYield([child] {
+        std::thread([child] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            kill(child, SIGKILL);
+        }).detach();
+    });
+    ASSERT_TRUE(desktop.IsOwner());
+
+    reckless::audio::ForgetAlsaProbes(); // the program's first listing is made with the card busy
+    const DeviceInfo busy_listing = find();
+    ASSERT_TRUE(busy_listing.is_busy) << "listed as '" << busy_listing.name << "' with " << busy_listing.output_channels
+                                      << " output channels";
+    EXPECT_GT(busy_listing.output_channels, 0)
+        << "the loopback declares no channel map: from the running stream's hw_params";
+
+    StreamRequest request                = RequestFor(device, false);
+    request.reservation_application_name = "Reckless Test";
+    Recorder recorder(0, device.channels, Recorder::Play::kSilence);
+    ASSERT_TRUE(system_->Open(request, recorder)) << system_->LastError();
+    const DeviceInfo ours = find();
+    EXPECT_EQ(ours.name, AlsaRig::kPlayback) << "the device this stream is using never leaves the list";
+    EXPECT_FALSE(ours.is_busy) << "and is not busy to the program that holds it";
+    EXPECT_EQ(ours.output_channels, free_listing.output_channels);
+    EXPECT_EQ(ours.input_channels, free_listing.input_channels) << "no direction is lost to a partial probe";
+    system_->Close();
+    waitpid(child, nullptr, 0);
+    close(ready[0]);
+    close(ready[1]);
+    const DeviceInfo after = find();
+    EXPECT_FALSE(after.is_busy);
+    EXPECT_EQ(after.input_channels, free_listing.input_channels) << "listed both ways again, as when it was free";
+    EXPECT_EQ(after.output_channels, free_listing.output_channels);
+}
+
+TEST_P(AudioDevices, KeepsTheCardsReservationThroughAReopenOnTheSameCard)
+{
+    if (api_ != "ALSA")
+    {
+        GTEST_SKIP() << "the device reservation is ALSA's";
+    }
+    const TestDevice device = Find();
+    RECKLESS_NEED_TEST_DEVICE(device);
+    const int card = LoopbackCard();
+    if (card < 0)
+    {
+        GTEST_SKIP() << "the test device is not the loopback card";
+    }
+    PrivateBusDaemon daemon;
+    if (daemon.Address().empty())
+    {
+        GTEST_SKIP() << daemon.Why();
+    }
+    const ScopedBusAddress address(daemon.Address());
+    OtherProgram           desktop(daemon.Address(), card, "WirePlumber", -20, OtherAnswer::kYieldsIfLower);
+    ASSERT_TRUE(desktop.IsOwner());
+    const std::string service            = reckless::audio::reservation::ServiceName(card);
+    StreamRequest     request            = RequestFor(device, false);
+    request.reservation_application_name = "Reckless Test";
+    Recorder recorder(0, device.channels, Recorder::Play::kSilence);
+    ASSERT_TRUE(system_->Open(request, recorder)) << system_->LastError();
+    const std::string owner = desktop.OwnerOf(service);
+    ASSERT_FALSE(owner.empty());
+
+    // A change of block in a settings card: the stream is opened again on the same card. The name is never given up
+    // (the desktop's session manager would take the card back the moment it were), and nobody is asked a second time.
+    request.block_size = device.block_size * 2;
+    ASSERT_TRUE(system_->Open(request, recorder)) << system_->LastError();
+    EXPECT_EQ(desktop.OwnerOf(service), owner) << "the same owner, never released in between";
+    EXPECT_EQ(desktop.Asked(), 1);
+    EXPECT_EQ(system_->Format().reserved_from, "WirePlumber") << "still the line the person is shown";
+    system_->Close();
+    EXPECT_TRUE(desktop.OwnerOf(service).empty());
+}
+
+#endif
 
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(AudioDevices);
 INSTANTIATE_TEST_SUITE_P(Apis, AudioDevices, ::testing::ValuesIn(TestedApis()), ApiTestName);

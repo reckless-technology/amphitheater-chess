@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -35,7 +36,11 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSurface.h"
 
+#include "DirtyRegion.h"
 #include "LocalFileOpening.h"
+#include "Redraw.h"
+#include "RedrawCheck.h"
+#include "RegionPaint.h"
 #include "SkiaCanvas.h"
 #include "UriList.h"
 #include "Window.h"
@@ -49,6 +54,7 @@
 
 // XKBlib.h after Xlib.h, which it needs for Display and the rest: detectable auto-repeat, which a window asks for when
 // it is asked for raw keys.
+#include "KeySymShortcut.h"
 #include <X11/XKBlib.h>
 
 #include "DisplayClockLinux.h"
@@ -124,6 +130,7 @@ view::Key NamedKeyOfKeySym(KeySym symbol) noexcept
     case XK_KP_Enter:
         return view::Key::kReturn;
     case XK_Tab:
+    case XK_ISO_Left_Tab: // Shift+Tab, which the server names as a key of its own
         return view::Key::kTab;
     case XK_BackSpace:
         return view::Key::kBackspace;
@@ -174,6 +181,7 @@ view::KeyEvent KeyOf(XKeyEvent &event)
     const int      length = XLookupString(&event, text, sizeof(text), &symbol, nullptr);
     view::KeyEvent key;
     key.modifiers = ModifiersOf(event.state);
+    key.stroke    = app::ShortcutOfKeySym(XLookupKeysym(&event, 0), event.state);
     if (const view::Key named = NamedKeyOfKeySym(symbol); named != view::Key::kNone)
     {
         key.key = named;
@@ -379,8 +387,20 @@ class LinuxConnection
         if (it != surfaces_.end())
         {
             std::erase_if(proxied_, [surface = it->second](const auto &entry) { return entry.second == surface; });
+            std::erase_if(parent_watch_, [surface = it->second](const auto &entry) { return entry.second == surface; });
             surfaces_.erase(it);
         }
+    }
+
+    /** `surface` told when `parent` - the window it sits in - is mapped, unmapped or covered, which its own events
+       never say: a window manager unmaps a minimized top-level window and the child inside it hears nothing. Selected
+       on the connection's own, so a host's selection on the same window is left as it is.
+        @param parent   the window the surface sits in
+        @param surface  the surface, listed already with Add */
+    void WatchParent(::Window parent, LinuxSurface *surface)
+    {
+        parent_watch_[parent] = surface;
+        XSelectInput(display_, parent, StructureNotifyMask | VisibilityChangeMask | PropertyChangeMask);
     }
 
     /** `surface` takes the drops dragged over `top_level`, a window of another's that names it its XDND proxy: the
@@ -408,6 +428,16 @@ class LinuxConnection
     void CallSoon(std::function<void()> call)
     {
         calls_.push_back(std::move(call));
+    }
+
+    /** A call deferred to the first tick at least `milliseconds` from now, on the loop's thread; dropped if the
+        connection goes first.
+        @param milliseconds  the least time to wait
+        @param call          what to run */
+    void CallAfter(int milliseconds, std::function<void()> call)
+    {
+        timed_calls_.push_back(
+            {std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds), std::move(call)});
     }
 
     /** The X cursor for a view's cursor, made the first time it is asked for and freed with the connection.
@@ -488,19 +518,29 @@ class LinuxConnection
     /** Reads what the file dialog has written; once it has closed, its path is given to the callback. */
     void PollDialog();
 
-    Display                           *display_;  ///< the display connection, closed at destruction
-    std::unique_ptr<RunLoop>           loop_;     ///< the host's loop, reset first so no callback follows
-    std::function<void()>              tick_;     ///< the window's frame callback, run on every tick
-    std::map<::Window, LinuxSurface *> surfaces_; ///< every surface by its window, the child window and its popups
-    std::map<::Window, LinuxSurface *> proxied_;  ///< top-level windows whose drops a surface takes (ProxyFor)
-    std::vector<LinuxPopup *>          popups_;   ///< the open popups, oldest first
+    Display                           *display_;      ///< the display connection, closed at destruction
+    std::unique_ptr<RunLoop>           loop_;         ///< the host's loop, reset first so no callback follows
+    std::function<void()>              tick_;         ///< the window's frame callback, run on every tick
+    std::map<::Window, LinuxSurface *> surfaces_;     ///< every surface by its window, the child window and its popups
+    std::map<::Window, LinuxSurface *> proxied_;      ///< top-level windows whose drops a surface takes (ProxyFor)
+    std::map<::Window, LinuxSurface *> parent_watch_; ///< the windows a surface sits in, watched for their mapping
+    std::vector<LinuxPopup *>          popups_;       ///< the open popups, oldest first
     ::Window                           grab_window_{0}; ///< the window holding the pointer grab; 0 for none
     std::deque<std::function<void()>>  calls_;          ///< the calls deferred to the next tick
-    std::map<unsigned, ::Cursor>       cursors_;        ///< the cursors made, by shape
-    std::map<VisualID, Colormap>       colormaps_;      ///< the popups' (ColormapFor)
-    pid_t                              dialog_pid_{-1}; ///< the file dialog's process; -1 for none open
-    int                                dialog_fd_{-1};  ///< the read end of the dialog's output; -1 for none
-    std::string                        dialog_output_;  ///< what the dialog has written so far
+
+    /** A call that waits for a time (CallAfter). */
+    struct TimedCall
+    {
+        std::chrono::steady_clock::time_point due;  ///< the time it may run
+        std::function<void()>                 call; ///< what to run
+    };
+
+    std::vector<TimedCall>       timed_calls_;    ///< the calls CallAfter deferred, in the order asked
+    std::map<unsigned, ::Cursor> cursors_;        ///< the cursors made, by shape
+    std::map<VisualID, Colormap> colormaps_;      ///< the popups' (ColormapFor)
+    pid_t                        dialog_pid_{-1}; ///< the file dialog's process; -1 for none open
+    int                          dialog_fd_{-1};  ///< the read end of the dialog's output; -1 for none
+    std::string                  dialog_output_;  ///< what the dialog has written so far
     std::function<void(const std::vector<std::string> &)> dialog_picked_; ///< given the paths when the dialog closes
     bool dialog_is_list_{false}; ///< the dialog was asked for several files: its output is a path to a line
     /** The CLIPBOARD selection's owner on this connection, made by the first copy the loop does not keep; null until
@@ -533,7 +573,7 @@ class LinuxSurface : public view::Host
         connection_.Add(window_, this);
         root_.SetHost(this);
         ResizeRaster();
-        dirty_ = {pixel_width_, pixel_height_};
+        DirtyWhole();
     }
 
     /** The surface released (Release): its popups closed, the tree's host dropped, the X window and its drawing gone.
@@ -561,7 +601,16 @@ class LinuxSurface : public view::Host
         @param area  the part, in the root's coordinates */
     void Invalidate(gfx::RectI area) override
     {
-        dirty_ = dirty_.Union(ToPixels(area));
+        const gfx::RectI pixels = ToPixels(area);
+        region_.Add(pixels);
+        check_.Asked(pixels);
+    }
+
+    /** Whether a view's request is cut to what shows of it: while the window keeps a list of rectangles.
+        @return  true while the window keeps a list */
+    bool DoesClipInvalidations() const override
+    {
+        return redraw_ == Redraw::kRectangles;
     }
 
     float TextWidth(const gfx::Font &font, std::string_view text) const override
@@ -587,6 +636,14 @@ class LinuxSurface : public view::Host
         }
     }
 
+    void CallAfter(int milliseconds, std::function<void()> call) override
+    {
+        if (!released_)
+        {
+            connection_.CallAfter(milliseconds, std::move(call));
+        }
+    }
+
     void SetCursor(view::Cursor cursor) override
     {
         if (released_)
@@ -600,6 +657,13 @@ class LinuxSurface : public view::Host
     void RequestKeyboardFocus(view::View *view) override
     {
         router_.Focus(view);
+    }
+
+    /** The router takes every key with a stroke first while a capture is set (Host::SetKeyCapture).
+        @param taker  takes each such key first; empty to end */
+    void SetKeyCapture(std::function<bool(const view::KeyEvent &key)> taker) override
+    {
+        router_.SetKeyCapture(std::move(taker));
     }
 
     void KeyboardFocusChanged(bool a_view_has_it) override
@@ -736,8 +800,16 @@ class LinuxSurface : public view::Host
         }
         switch (event.type)
         {
+        case MapNotify:
+        case UnmapNotify:
+            UpdateVisibility();
+            break;
+        case VisibilityNotify:
+            is_fully_obscured_ = event.xvisibility.state == VisibilityFullyObscured;
+            UpdateVisibility();
+            break;
         case Expose:
-            dirty_ = dirty_.Union({event.xexpose.x, event.xexpose.y, event.xexpose.width, event.xexpose.height});
+            region_.Add({event.xexpose.x, event.xexpose.y, event.xexpose.width, event.xexpose.height});
             if (is_focus_waiting_)
             {
                 TakeXFocusOnceViewable(); // the window has come on screen since a view took the keyboard
@@ -816,10 +888,13 @@ class LinuxSurface : public view::Host
         presented. */
     void Paint()
     {
-        const gfx::RectI window_area{pixel_width_, pixel_height_};
-        const gfx::RectI dirty = dirty_.Intersection(window_area);
-        dirty_                 = {};
-        if (dirty.IsEmpty() || !surface_ || (!gpu_ && image_ == nullptr))
+        if (!gate_.MayDraw())
+        {
+            return; // nobody can see it: what was invalidated stays in `region_` and is drawn as the window shows
+        }
+        const gfx::RectI              window_area{pixel_width_, pixel_height_};
+        const std::vector<gfx::RectI> dirty = region_.Take(); // cut to the window
+        if (dirty.empty() || !surface_ || (!gpu_ && image_ == nullptr))
         {
             return;
         }
@@ -829,20 +904,23 @@ class LinuxSurface : public view::Host
             return;
         }
         // Only the dirty part is drawn again: the rest of the raster still holds the last frame. The design pixels
-        // that cover it are drawn whole, and all of them put on screen.
-        const gfx::RectI design =
-            gfx::RectF{dirty.x() / scale_, dirty.y() / scale_, dirty.width() / scale_, dirty.height() / scale_}
-                .SmallestIntegerContainer();
-        SkCanvas *sk = surface_->getCanvas();
-        sk->save();
-        sk->resetMatrix();
-        sk->scale(scale_, scale_);
+        // that cover each rectangle are drawn whole, and all of them put on screen.
+        std::vector<gfx::RectI> design;
+        design.reserve(dirty.size());
+        for (const gfx::RectI &rectangle : dirty)
         {
-            gfx::SkiaCanvas canvas(*sk, 1.0f);
-            canvas.ClipToRect(design);
-            view::PaintTree(root_, canvas);
+            design.push_back(gfx::RectF{rectangle.x() / scale_, rectangle.y() / scale_, rectangle.width() / scale_,
+                                        rectangle.height() / scale_}
+                                 .SmallestIntegerContainer());
         }
-        sk->restore();
+        PaintRectangles(*surface_, root_, scale_, design, false);
+        ++counts_.frames;
+        counts_.rectangles += design.size();
+        for (const gfx::RectI &rectangle : design)
+        {
+            const gfx::RectI put = ToPixels(rectangle).Intersection(window_area);
+            counts_.pixels += static_cast<std::uint64_t>(put.width()) * static_cast<std::uint64_t>(put.height());
+        }
         if (gpu_)
         {
             // The whole surface to the window and swapped: the swap leaves the back buffer undefined, so the part
@@ -853,10 +931,49 @@ class LinuxSurface : public view::Host
             }
             return;
         }
-        const gfx::RectI put = ToPixels(design).Intersection(window_area);
-        XPutImage(display_, window_, gc_, image_, put.x(), put.y(), put.x(), put.y(),
-                  static_cast<unsigned>(put.width()), static_cast<unsigned>(put.height()));
+        for (const gfx::RectI &rectangle : design)
+        {
+            const gfx::RectI put = ToPixels(rectangle).Intersection(window_area);
+            XPutImage(display_, window_, gc_, image_, put.x(), put.y(), put.x(), put.y(),
+                      static_cast<unsigned>(put.width()), static_cast<unsigned>(put.height()));
+        }
         XFlush(display_);
+        check_.AfterPaint(root_, scale_, pixel_width_, pixel_height_, counts_);
+    }
+
+    /** The whole window to be painted again, and the check's baseline given up: a paint made for the window's own
+        reasons (a resize, a new scale, a show, a change of drawing) changes pixels no view asked about. */
+    void DirtyWhole()
+    {
+        region_.AddWhole();
+        check_.Restart();
+    }
+
+    /** How the window keeps what is to be painted again (ChildWindow::SetRedraw): the environment's word applied to
+        the request, the list or the one rectangle kept from here on and the whole window painted once on a change.
+        The child window's alone: a popup is never asked and keeps one rectangle.
+        @param request  what the owner asks for
+        @return         what the window now does */
+    Redraw SetRedraw(const RedrawRequest &request)
+    {
+        const RedrawRequest chosen = ChosenRedraw(request, core::EnvironmentVariable(kRedrawEnvironmentVariable),
+                                                  core::EnvironmentVariable(kRedrawCheckEnvironmentVariable));
+        if (chosen.redraw == redraw_ && chosen.check_every == check_.Every())
+        {
+            return redraw_;
+        }
+        redraw_ = chosen.redraw;
+        check_.SetEvery(chosen.check_every);
+        region_.SetMostRectangles(redraw_ == Redraw::kRectangles ? DirtyRegion::kMostRectangles : 1);
+        DirtyWhole();
+        return redraw_;
+    }
+
+    /** What the window has painted: its counts, kept in both modes.
+        @return  the counts */
+    const RedrawCounts &RedrawCountsNow() const noexcept
+    {
+        return counts_;
     }
 
     /** A point in the root's coordinates as a point on the screen (the root window's).
@@ -1011,6 +1128,7 @@ class LinuxSurface : public view::Host
     {
         pixel_width_  = std::max(1, static_cast<int>(std::lround(root_.width() * scale_)));
         pixel_height_ = std::max(1, static_cast<int>(std::lround(root_.height() * scale_)));
+        region_.SetBounds({pixel_width_, pixel_height_});
         DestroyImage();
         if (gpu_)
         {
@@ -1068,7 +1186,7 @@ class LinuxSurface : public view::Host
         drawing_.renderer.clear();
         MakeGpu();
         ResizeRaster();
-        dirty_ = {pixel_width_, pixel_height_};
+        DirtyWhole();
         return drawing_;
     }
 
@@ -1090,8 +1208,16 @@ class LinuxSurface : public view::Host
     float             scale_;           ///< window pixels per design pixel
     int               pixel_width_{1};  ///< the raster's width, in pixels
     int               pixel_height_{1}; ///< the raster's height, in pixels
-    gfx::RectI        dirty_;           ///< the part of the raster to draw and put on screen again, in pixels
-    bool              released_{false}; ///< true once Release ran: nothing of the surface reaches the display
+    DirtyRegion       region_{1};       ///< the parts of the raster to draw and put on screen again, in pixels: one
+                                        ///< bounding rectangle until the window is asked for a list
+    Redraw         redraw_{Redraw::kBoundingRectangle}; ///< how it is kept (SetRedraw)
+    RedrawCheck    check_;                    ///< the window's own check of the views' requests, off until asked
+    RedrawCounts   counts_;                   ///< what has been painted
+    bool           released_{false};          ///< true once Release ran: nothing of the surface reaches the display
+    VisibilityGate gate_;                     ///< whether the window may draw and be given frames, by what X says of it
+    bool           is_fully_obscured_{false}; ///< the last VisibilityNotify said fully obscured
+    ::Window       iconic_window_{0};         ///< the window whose iconic state hides this one: the host's; 0 for none
+    bool           popup_does_not_watch_{false}; ///< a popup is shown by its opener, and tracks nothing
 
   private:
     /** The atoms XDND names its messages and its selection by, interned once by AcceptDrops. */
@@ -1244,6 +1370,103 @@ class LinuxSurface : public view::Host
         return XGetWindowAttributes(display_, window, &attributes) != 0 && attributes.map_state == IsViewable;
     }
 
+  public:
+    /** The window's visibility taken from X again, after a signal that may have changed it. Hidden **only** where the
+        window is unmapped or a window it sits in is (not viewable), the host's window is iconic (WM_STATE, or
+        _NET_WM_STATE_HIDDEN), or X said VisibilityFullyObscured - which a compositor never says, and that is fine.
+        Coverage is never worked out from the geometry of the windows above: a false hidden freezes a window a person
+        can see, which is far worse than drawing one nobody can. The server is asked only here, on a signal, never
+        once a frame. A change is told to the gate; a window that shows draws the whole of itself at the next paint. */
+    void UpdateVisibility()
+    {
+        if (released_ || popup_does_not_watch_)
+        {
+            return;
+        }
+        if (gate_.SetVisible(IsWindowViewable(window_) && !is_fully_obscured_ && !IsIconic(iconic_window_)) &&
+            gate_.IsVisible())
+        {
+            DirtyWhole();
+        }
+    }
+
+    /** The window this one sits in has an event: a map, unmap or visibility change, or a change of the window
+        manager's word on it (WM_STATE, _NET_WM_STATE), and the visibility is read again. Any other property is no
+        signal.
+        @param event  the event, on the window this one sits in */
+    void ParentEvent(const XEvent &event)
+    {
+        if (event.type == PropertyNotify)
+        {
+            if (event.xproperty.atom != XInternAtom(display_, "WM_STATE", False) &&
+                event.xproperty.atom != XInternAtom(display_, "_NET_WM_STATE", False))
+            {
+                return;
+            }
+        }
+        else if (event.type != MapNotify && event.type != UnmapNotify && event.type != VisibilityNotify)
+        {
+            return;
+        }
+        UpdateVisibility();
+    }
+
+    /** Whether the window manager has `window` iconic: WM_STATE says IconicState, or _NET_WM_STATE holds
+        _NET_WM_STATE_HIDDEN. False for no window, and where neither is set (a host's embedding window).
+        @param window  the host's window; 0 for none
+        @return        true when it is iconic */
+    bool IsIconic(::Window window) const
+    {
+        if (window == 0)
+        {
+            return false;
+        }
+        const Atom     wm_state = XInternAtom(display_, "WM_STATE", False);
+        Atom           type     = 0;
+        int            format   = 0;
+        unsigned long  items = 0, after = 0;
+        unsigned char *data      = nullptr;
+        bool           is_iconic = false;
+        if (XGetWindowProperty(display_, window, wm_state, 0, 2, False, wm_state, &type, &format, &items, &after,
+                               &data) == Success &&
+            data != nullptr && format == 32 && items >= 1)
+        {
+            is_iconic = reinterpret_cast<const long *>(data)[0] == IconicState; // format 32 arrives as longs
+        }
+        if (data != nullptr)
+        {
+            XFree(data);
+        }
+        if (is_iconic)
+        {
+            return true;
+        }
+        const Atom hidden = XInternAtom(display_, "_NET_WM_STATE_HIDDEN", False);
+        data              = nullptr;
+        if (XGetWindowProperty(display_, window, XInternAtom(display_, "_NET_WM_STATE", False), 0, 64, False, XA_ATOM,
+                               &type, &format, &items, &after, &data) == Success &&
+            data != nullptr && format == 32)
+        {
+            for (unsigned long i = 0; i < items; ++i)
+            {
+                is_iconic = is_iconic || static_cast<Atom>(reinterpret_cast<const long *>(data)[i]) == hidden;
+            }
+        }
+        if (data != nullptr)
+        {
+            XFree(data);
+        }
+        return is_iconic;
+    }
+
+    /** The rule for a window nobody can see, as this surface keeps it.
+        @return  the gate */
+    VisibilityGate &gate() noexcept
+    {
+        return gate_;
+    }
+
+  private:
     /** X's focus given to this window now where it is viewable, or as soon as it is (its next Expose) where it is not:
         a view may take the keyboard before the window manager has put the top-level up, as one does that asks for the
         keyboard as its window opens. */
@@ -1305,7 +1528,7 @@ class LinuxSurface : public view::Host
             drawing_.drawing = Drawing::kCpuRaster;
             drawing_.why     = why;
             ResizeRaster();
-            dirty_ = {pixel_width_, pixel_height_};
+            DirtyWhole();
         }
     }
 
@@ -1327,7 +1550,7 @@ class LinuxSurface : public view::Host
             drawing_.why = DrawingFallback::kContextNotMadeAgain;
         }
         ResizeRaster();
-        dirty_ = {pixel_width_, pixel_height_};
+        DirtyWhole();
     }
 
     /** The XImage destroyed, leaving the raster's pixels to the vector. */
@@ -1464,6 +1687,7 @@ class LinuxPopup final : public view::Popup, public LinuxSurface
         : LinuxSurface(connection, window, visual, depth, content, scale), opener_(&opener), screen_(screen),
           outside_(std::move(outside))
     {
+        popup_does_not_watch_ = true; // a popup is open while its opener shows it: nothing is hidden under a menu
         connection_.AddPopup(this, window_);
     }
 
@@ -1596,6 +1820,11 @@ void LinuxConnection::Pump()
         {
             surface = proxied->second; // a drag source's word to a top-level whose drops it takes
         }
+        else if (const auto parent = parent_watch_.find(event.xany.window); parent != parent_watch_.end())
+        {
+            parent->second->ParentEvent(event); // the window it sits in was mapped, unmapped, iconified or covered
+            continue;
+        }
         if (surface != nullptr)
         {
             const bool outside = event.type == ButtonPress && event.xany.window == grab_window_ &&
@@ -1624,6 +1853,28 @@ void LinuxConnection::Tick()
     for (auto &call : due)
     {
         call();
+    }
+    // The calls whose time has come, in the order they were asked.
+    if (!timed_calls_.empty())
+    {
+        const auto                         now = std::chrono::steady_clock::now();
+        std::vector<std::function<void()>> ready;
+        for (auto it = timed_calls_.begin(); it != timed_calls_.end();)
+        {
+            if (it->due <= now)
+            {
+                ready.push_back(std::move(it->call));
+                it = timed_calls_.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+        for (auto &call : ready)
+        {
+            call();
+        }
     }
     PollDialog();
     Pump();
@@ -1890,7 +2141,10 @@ class LinuxChildWindow final : public ChildWindow
     bool Start()
     {
         return connection_->Start([this] {
-            if (frame_)
+            const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch())
+                                 .count();
+            if (frame_ && surface_->gate().IsFrameCallbackDue(now))
             {
                 frame_();
             }
@@ -1940,6 +2194,18 @@ class LinuxChildWindow final : public ChildWindow
         is 0, so a swap never waits for the display: the pacing is SetFramePacing's either way.
         @param request  what the product asks for; DrawingRequest{} for the CPU raster
         @return         what the window is drawing with, and why where it fell back */
+    Redraw SetRedraw(const RedrawRequest &request) override
+    {
+        return surface_->SetRedraw(request);
+    }
+
+    /** What the window has painted: the surface's counts.
+        @return  the counts */
+    RedrawCounts RedrawCountsNow() const override
+    {
+        return surface_->RedrawCountsNow();
+    }
+
     DrawingState SetDrawing(const DrawingRequest &request) override
     {
         return surface_->SetDrawing(request);
@@ -1958,6 +2224,24 @@ class LinuxChildWindow final : public ChildWindow
     bool Showing() const override
     {
         return surface_->Viewable();
+    }
+
+    /** Tracked from the display's own signals (MapNotify, UnmapNotify and VisibilityNotify on the window and the one
+        it sits in), with a slow watch for the windows above; no round trip to the server here.
+        @return  true when a person can see the window */
+    bool IsVisibleOnScreen() const override
+    {
+        return surface_->gate().IsVisible();
+    }
+
+    void SetHiddenFrameInterval(int milliseconds) override
+    {
+        surface_->gate().SetHiddenFrameInterval(milliseconds);
+    }
+
+    void SetDrawsWhileHidden(bool does_draw) override
+    {
+        surface_->DrawWholeAgain(does_draw);
     }
 
     void TakeDropsFor(void *top_level) override
@@ -2002,6 +2286,16 @@ class LinuxChildWindow final : public ChildWindow
             @return         what the window is drawing with, and why where it fell back */
         using LinuxSurface::SetDrawing;
 
+        /** LinuxSurface::SetRedraw, for the child window's ChildWindow::SetRedraw: the child window's surface is the
+            one an app asks for a list, never a popup's.
+            @param request  what the app asks for
+            @return         what the window now does */
+        using LinuxSurface::SetRedraw;
+
+        /** LinuxSurface::RedrawCountsNow, for the child window's ChildWindow::RedrawCountsNow.
+            @return  the counts */
+        using LinuxSurface::RedrawCountsNow;
+
         /** The window drawn at a new scale and resized to its raster.
             @param scale  window pixels per design pixel */
         void SetScale(float scale)
@@ -2009,8 +2303,19 @@ class LinuxChildWindow final : public ChildWindow
             scale_ = scale;
             ResizeRaster();
             XResizeWindow(display_, window_, static_cast<unsigned>(pixel_width_), static_cast<unsigned>(pixel_height_));
-            dirty_ = {pixel_width_, pixel_height_};
+            DirtyWhole();
             XFlush(display_);
+        }
+
+        /** The opt-in to keep drawing while hidden set, and the whole window drawn again where it is on.
+            @param does_draw  true to keep drawing while hidden */
+        void DrawWholeAgain(bool does_draw)
+        {
+            gate_.SetDrawsWhileHidden(does_draw);
+            if (does_draw)
+            {
+                DirtyWhole();
+            }
         }
 
         /** Whether the window is mapped with every window above it mapped.
@@ -2021,11 +2326,14 @@ class LinuxChildWindow final : public ChildWindow
             return XGetWindowAttributes(display_, window_, &attributes) != 0 && attributes.map_state == IsViewable;
         }
 
-        /** The window a key no view took is handed on to.
+        /** The window a key no view took is handed on to, and the one whose mapping the visibility follows.
             @param parent  the host's X window the child sits in */
-        void SetParent(::Window parent) noexcept
+        void SetParent(::Window parent)
         {
-            parent_ = parent;
+            parent_        = parent;
+            iconic_window_ = parent;
+            connection_.WatchParent(parent, this);
+            UpdateVisibility(); // a window made inside one that is not on screen starts hidden
         }
 
       protected:
@@ -2145,7 +2453,8 @@ std::unique_ptr<ChildWindow> CreateChildWindow(void *parent, view::View &root, i
     root.SetBounds({width, height});
     XSetWindowAttributes attributes{};
     attributes.event_mask = ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | EnterWindowMask |
-                            LeaveWindowMask | StructureNotifyMask | KeyPressMask | FocusChangeMask;
+                            LeaveWindowMask | StructureNotifyMask | KeyPressMask | FocusChangeMask |
+                            VisibilityChangeMask;
     attributes.background_pixmap = 0; // nothing cleared before an expose: the raster covers every pixel
     attributes.border_pixel      = 0;
     const auto     pixel_width   = static_cast<unsigned>(std::max(1, static_cast<int>(std::lround(width * scale))));

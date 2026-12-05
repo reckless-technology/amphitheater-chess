@@ -23,12 +23,18 @@ For each API the build carries, and any the run requires that it lacks (one para
 | `PlaysACoreThroughTheEngineAllocatingNothingInTheCallback` | `StandaloneEngine` playing the Gate's core on the device for a second, `Idle` every 10 ms: running throughout, its callbacks as the rate and the block predict (less, for each xrun the run is allowed, the callbacks of the 300 ms a device has to start again), and not one allocation on the audio thread - the engine's callback runs between two counts of the thread's allocations (`CountAllocations.h`, through an `AudioSystem` that relays the callback), so the count is the engine's and the core's, on the API's own thread. |
 | `BuffersThePeriodsTheRequestAsksFor` | ALSA alone, the one API that lets a stream choose: streams asking for two, three and four periods (`StreamRequest::periods`) each open with them (`StreamFormat::periods`), report two blocks less than the buffer as their latency (the two a round trip counts beside it), and bring each frame back through the exact loop exactly that many blocks later, with no xruns. |
 | `GivesAConsumersThreadTheCallbacksStandingOrSaysWhyNot` | A consumer's own thread joined to the stream's standing (`RealtimeThreadScope`, `AudioSystem::JoinAudioThread`): with no stream open, refused naming that; with the test stream running, a thread of the test's own joins and leaves, and the answer is always one of what was achieved or why not, never both empty. CoreAudio, Windows Audio and ASIO must grant it (the scheduler has no limit to refuse by); ALSA and JACK may refuse, as a user with no `rtprio` limit is, and say so. The result is printed. |
+| `GivesAConsumersThreadTheLevelAboveTheCallbacksOrSaysWhyNot` | The same with the stream running, at each level (`RealtimeThreadScope(system, level)`, `AudioSystem::JoinAudioThreadAt`): the level above is always answered, achieved or refused. Windows Audio and ASIO give it wherever the multimedia scheduler took the thread at the stream's level (refused, the stream's level falls back to a time-critical priority nothing is above, and the level above says MMCSS refused); CoreAudio joins the stream's level and refuses the one above, saying its time-constraint threads are ordered by their deadlines; ALSA and JACK give it or refuse it with the limit's reason. Both results are printed. |
+| `TellsTheCallbackItsThreadHasStartedBeforeTheFirstBlockOncePerStart` | The stream started twice, about 0.4 s each: one `AudioCallback::StreamThreadStarted` a Start, never one between two blocks of it; no block of a Start before its hook; and each hook on the thread that ran that Start's first block. |
 | `RefusesADeviceThatIsNotThereAndOpensTheNextOne` | An output and an input that do not exist each refused, the error naming them, and the test device opening and running afterwards. |
 | `CountsAnXrunAndPlaysOnAfterIt` | An overrun or underrun reaching the callback - made by a callback that runs two blocks or 30 ms, whichever is longer (ALSA, JACK, CoreAudio), or reported by the device when the rig asks (ASIO) - with none reported before it (on a scheduled clock, at most one in ten callbacks), and the stream playing on after it as a stream from its start does: over the two seconds from 300 ms after the callback told of it - a window long enough that a loaded runner's moment of slowness as it resumes the device is a small part of it, where a stream that never resumes its rate is as far off as over any - the callbacks as the rate and the block predict (within the device's rate tolerance and two), the rate by the clock, the xruns a stream is allowed (at most two plus one per hundred callbacks, one in ten more on a scheduled clock), and the callbacks running until the stream is stopped; through an exact loop (ALSA, JACK), every sample back one that was played and the last 0.3 s of them one frame after another. Windows Audio skips it, saying why, and so does ASIO where RECKLESS_ASIO_DEVICE names a driver of the machine's own: an xrun reaches the callback there only as the driver's own resync request, which nothing obliges a real driver to send. |
 | `AStreamWhoseDeviceGoesAwayFailsAndIdleClosesIt` | Where the rig can take the device away under a running engine (JACK, ASIO): the failure reaching the engine from the API's thread, `Idle` closing the stream and saying why, the state failed, no callback after; then the device back and the next `Open` preparing the core again and playing. |
 | `MidiInputs.CarryWhatASequencerPortSendsButWhatTheCoresIgnore` | Linux alone, through ALSA's sequencer (`audio/linux/AlsaMidi.cpp`): a sequencer port of the test's own listed under RtMidi's name for it; a name that is nowhere refused, naming it; the port found by its name with other numbers after it, as a device plugged in again comes back; a note on and off, a controller and a pitch bend arriving as their bytes, on the index the input was opened under, stamped in order between their sending and their arrival; system exclusive, timing clock and active sensing left out; nothing after `CloseAll`. Skipped where the kernel has no sequencer, failed there when ALSA is required. |
 | `MidiInputs.CarryWhatAPersonPlaysOnAKeyboard` | Any platform, and only where `RECKLESS_MIDI_KEYBOARD` names an input - a person plays it: the inputs listed, that one opened by the name a settings file keeps, and for 20 s (or 64 messages) what the person plays printed as it is read - notes held and let go (a note off sent as a note on of velocity 0 arrives as sent), controllers, pitch bend - at least one note played and let go, every message whole (its status, then data bytes under 0x80), on the index it was opened under, stamped in order. |
 | `MidiInputs.CarryWhatACoreMidiSourceSendsButWhatTheCoresIgnore` | macOS alone, through CoreMIDI (`audio/mac/CoreMidi.cpp`): a virtual source of the test's own on MIDI 1.0's protocol (`devices/MidiSourceMac.cpp`) listed by its name, a name that is nowhere refused, and Universal MIDI Packets sent to it - a note on and off, a controller and a pitch bend arriving as their MIDI 1.0 bytes on the index the input was opened under, system exclusive, timing clock and active sensing left out, nothing after `CloseAll`. Skipped where CoreMIDI makes no source, failed there when CoreAudio is required. |
+| `MidiOutputs.LeaveThroughTheSequencerWithinAMillisecondOfTheirTimesInTheirOrder` | Linux alone, through ALSA's sequencer: a sequencer client of the test's own with a port that can be written to, listed among the outputs and found by its name with other numbers after it; the system's own clients listed neither way; thirty messages sent latest first for times ahead, two for one time and one for a time already past, read back as they arrive, in the order of their times, two of one time in the order sent, each no more than a millisecond after its time (the one for a time past, a poll period and a millisecond); system exclusive refused; messages handed to the kernel's queue and the output closed before their time, none arriving after `CloseAll`. Only the test's own port is connected to. Skipped where the kernel has no sequencer, failed there when ALSA is required. |
+| `MidiOutputs.TheSequencersQueueClockKeepsToTheSteadyClock` | Linux alone: a sequencer queue of the test's own, its zero on the steady clock measured at the start and `RECKLESS_MIDI_CLOCK_SECONDS` later (3 by default), moving no more than 100 us - what the ALSA output's one measurement at its open rests on. Over 60 s on an x86-64 desktop, 2026-11-28, it moved 0.7 us. |
+| `MidiOutputs.LeaveThroughCoreMidiWithinAMillisecondOfTheirTimesInTheirOrder` | macOS alone, through CoreMIDI: a virtual destination of the test's own (`devices/MidiSourceMac.cpp`) listed by its name and opened as an output, and the same messages as the ALSA test sent and judged, each by the later of its arrival and the time its packet is stamped for. Real hardware is held to the ALSA test's bars. A hosted runner, whose CoreAudio test device is the virtual machine's and so scheduler-timed (`TestDevice::is_scheduler_timed`, decided by the CoreAudio rig), is held to: every message, in order, none more than a millisecond early, the median within a millisecond after its time and none more than 50 ms; and to nothing after the close only when the close began before the first later message's time, a message counting as after it only when it came more than 50 ms after `CloseAll` returned. The table says which bars were applied. On a hosted macOS runner, Apple silicon, 2026-11-28: run 1, 27 stamped messages 39 to 151 µs late and none after the close; run 2, a median of 95 µs, the latest 7.9 ms (the message sent for a time past), two more over a millisecond, and 8 read after the close. Only the test's own destination is sent to. Skipped where CoreMIDI makes no destination, failed there when CoreAudio is required. |
+| `MidiOutputs.RefuseANameThatIsNowhereAPortOutOfRangeAndAPortNotOpen` | Every platform's back end, nothing opened: the outputs listed, a name that is nowhere refused with the error naming it, port numbers past the table refused, and a Send to each port not open refused. |
 
 Every test prints the table it judges.
 
@@ -305,6 +311,51 @@ vst-plugins rather than here.
 - **reckless-ci-mac-0**: nothing - its default output, the Mac mini's speakers, written with silence.
 - **jonny-macbook**: nothing of its own, but it answers `mac-pool`, so a macOS job asking for that label may land
   here instead of on mac-0 and must not assume the Mac mini's devices.
+
+## The device reservation's suites
+
+Three suites hold the reservation (docs/audio/device-reservation.md, "Tests"), and **none touches the desktop's session
+bus**: the one that runs `audio_devices` points `DBUS_SESSION_BUS_ADDRESS` at a socket nothing listens on for the whole
+run (`tests/test_audio_devices.cpp`, `NoDesktopBus`), and a case that wants a bus starts a `dbus-daemon` of its own on a
+socket in the process's scratch folder (`tests/devices/PrivateBus.h`) and plays "the other program" on a second
+connection.
+
+- `audio` (`tests/test_card_reservation.cpp`, `tests/test_desktop_sound.cpp`): the protocol's logic on an in-memory bus, the
+  sentences for a busy PCM from a /proc of the test's own, and the restore of the desktop's sound on an in-memory sound
+  server (unchanged name: nothing set; renamed: volumes, mute and default set, matched by profile). No device, no daemon: every platform runs it, hosted runners included.
+- `reservation_bus` (`tests/test_reservation_bus.cpp`): the real libdbus code against the private daemon - a free name, a
+  holder that yields, one that refuses, one that never reads its socket (refused within 3 s), a request to release us
+  (answered false), the holder `SIGKILL`ed (its name free within a second) and the daemon killed under us (the
+  process lives, release does not hang, the next acquire says no bus), and no address declared (no bus, and no
+  `dbus-daemon` or `dbus-launch` started). It skips, with the reason, without `dbus-daemon` or libdbus, and **fails**
+  where `RECKLESS_AUDIO_REQUIRE` lists `Reservation`, which CI's Linux job does; `tools/audio-test-devices.sh`
+  installs `dbus-daemon`.
+- `audio_devices`, the `*/ALSA` cases beginning `HoldsTheCardsReservation`, `ReservesNothing`, `IsRefusedWithout` and
+  `TakesTheLoopbackCard`: the loopback card opened with a reservation name, held while open and given back at `Close`
+  and at the system's destruction, refused with the holder's name and the PCM's substream still `closed`, taken from a
+  holder that yields, and a plugin PCM that requests nothing. `ListsALoopbackDevice...Busy...` (design case 24)
+  holds every substream of the loopback's device 0 in a child process and checks the device is still listed, busy,
+  with the child's process name as its holder and its channels as when free, and not busy once the child is gone; it
+  skips when another program already has that PCM open, the loopback card being shared. They skip where the test device is an interface
+  (`RECKLESS_ALSA_DEVICE`).
+
+**By hand, on a PipeWire desktop with a USB interface as the default sink** (nothing in CI has a sound server; the
+design's cases 26 to 29), to run once with the figures written here:
+
+1. Desktop audio playing; open the interface with a reservation name. It opens; `pactl list short sinks` no longer lists
+   it; the stream moved to another sink. Time from `RequestRelease`'s answer to the first successful `snd_pcm_open`.
+2. Close. The sink returns, how long that took, whether it is the default again and whether the stream is back.
+3. `SIGKILL` the program while it holds the card: the sink returns as in 2.
+4. With a JACK server (`jackd -d alsa`) holding the interface: the open is refused with "Jack audio server is using it
+   and would not release it", and the server is undisturbed.
+
+Run so far (2026-11-30, a development machine, Mint 22, PipeWire 1.0.5, WirePlumber 0.4.17, a UMC1820 as the default sink with
+one idle desktop stream and nothing audible): cases 1 and 2 with a silent stream - the first `snd_pcm_open` 4.1 ms
+after WirePlumber's answer; the sink back 30 ms after the name was released **as `...multichannel-output.2`, with the
+default sink and both streams left on the onboard output** (decision 9 and "What this machine showed" in the design).
+Cases 3 and 4 are not run. The restore was proved on the Loopback card's own PipeWire nodes (not the interface): see
+"What the desktop does after the release" in the design; `audio_devices` also sets `PULSE_SERVER` to a dead socket so no case
+reads the desktop's sound server.
 
 ## Running it by hand
 

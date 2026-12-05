@@ -3,8 +3,10 @@
 // records of what they were opened with, timers a suite ticks, the calls after the current event, the menu the app set,
 // and the queue other threads post to the main thread through, run by Run as the platforms' loops run it - so an app's
 // suite holds what the app does on its platform with nothing on a screen. The "main thread" is whichever thread runs
-// Run, RunCalls or RunPosted. Header only, in the suites' reckless_toolkit_test_support with the app's headers
-// (reckless_app_headers).
+// Run, RunCalls or RunPosted. A terminate request (RequestQuit) is answered by the macOS platform's own
+// app/TerminateRequest.h, and a yes to it ends the "process": the loop stops, nothing more of the calls runs, and
+// HasProcessEnded says so - what a suite sees after that, the real program never reaches. Header only, in the suites'
+// reckless_toolkit_test_support with the app's headers (reckless_app_headers).
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -21,6 +23,7 @@
 #include "AppPlatform.h"
 #include "OpenFileQueue.h"
 #include "PostQueue.h"
+#include "TerminateRequest.h"
 #include "WindowPlace.h"
 
 namespace reckless::test
@@ -481,9 +484,14 @@ class FakeAppPlatform final : public app::AppPlatform
         return 0;
     }
 
-    /** Run's loop ends once the call being run returns. */
+    /** Run's loop ends once the call being run returns - unless a terminate request is being answered, which ends the
+        process instead, as macOS's does. */
     void Quit() override
     {
+        if (!terminate_->Quit())
+        {
+            return;
+        }
         const std::lock_guard<std::mutex> lock(mutex_);
         quit_ = true;
         wakes_.notify_all();
@@ -493,7 +501,118 @@ class FakeAppPlatform final : public app::AppPlatform
         @param handler  what runs when the person asks the app to end from outside its windows */
     void SetQuitHandler(std::function<void()> handler) override
     {
-        quit_handler_ = std::move(handler);
+        quit_handler_ = handler;
+        terminate_->SetQuitHandler(std::move(handler));
+    }
+
+    /** RunApp's ending, run by a terminate request before its yes and by a session's end with no handler of its own.
+        @param handler  the app's ending; empty for none */
+    void SetEndHandler(std::function<void()> handler) override
+    {
+        end_handler_ = handler;
+        terminate_->SetEndHandler(std::move(handler));
+    }
+
+    /** The app held the request pending: a question is up, and the answer comes later. */
+    void HoldQuitFromOutside() override
+    {
+        terminate_->Hold();
+    }
+
+    /** The app's no, after the person canceled: replied once to a request that is pending. */
+    void DeclineQuitFromOutside() override
+    {
+        terminate_->Decline();
+        if (is_in_query_)
+        {
+            is_query_declined_ = true;
+        }
+        is_block_shown_ = false;
+    }
+
+    /** @param handler  the app's reason to hold a session's end; empty for none */
+    void SetSessionQueryHandler(std::function<std::string()> handler) override
+    {
+        session_query_handler_ = std::move(handler);
+    }
+
+    /** The system asks whether the session may end (WM_QUERYENDSESSION).
+        @return  the app's reason to hold it - and the block is then shown until a decline - or empty to let it end */
+    std::string QueryEndSession()
+    {
+        if (!session_query_handler_)
+        {
+            return {};
+        }
+        is_in_query_       = true;
+        is_query_declined_ = false;
+        std::string reason = session_query_handler_();
+        is_in_query_       = false;
+        is_block_shown_    = !reason.empty() && !is_query_declined_;
+        return reason;
+    }
+
+    /** @return whether the session's end is being held by a reason that has not been taken away */
+    bool IsEndBlocked() const
+    {
+        return is_block_shown_;
+    }
+
+    /** RunApp's yes, after its loop, to a terminate request still owed one: recorded, once. */
+    void FinishQuitFromOutside() override
+    {
+        terminate_->Finish();
+    }
+
+    /** The answer given to the last terminate request (RequestQuit), as macOS's delegate gives it: nothing while
+        the app is asking or its ending is running, or none was asked; `false` where the app declined; `true` once its
+        ending has run after a quit it accepted, when the process ends.
+        @return  the reply */
+    std::optional<bool> TerminateReply() const
+    {
+        return reply_;
+    }
+
+    /** @return whether a terminate request was answered yes: the real process would have ended there, inside the
+                loop, and nothing a suite sees after it - not RunApp's return, nor its code after the loop - runs */
+    bool HasProcessEnded() const
+    {
+        return has_process_ended_;
+    }
+
+    /** The app's complete ending for a session's end, kept for EndSession.
+        @param handler  what runs when the system ends the session */
+    void SetSessionEndHandler(std::function<void()> handler) override
+    {
+        session_end_handler_ = std::move(handler);
+    }
+
+    /** The system ends the session (Windows' WM_ENDSESSION): the session-end handler where one is set, else the quit
+        handler and then the app's ending (SetEndHandler), as the Windows platform does.
+        @return  true when a handler ran */
+    bool EndSession()
+    {
+        if (session_end_handler_)
+        {
+            const auto handler = session_end_handler_;
+            handler();
+            return true;
+        }
+        if (!quit_handler_ && !end_handler_)
+        {
+            return false;
+        }
+        if (quit_handler_)
+        {
+            const auto handler = quit_handler_;
+            handler();
+        }
+        if (end_handler_)
+        {
+            const auto end = end_handler_;
+            end();
+        }
+        return true;
     }
 
     /** The handler the app asked for opened files with, behind the queue a platform keeps them in (OpenFileQueue).
@@ -577,7 +696,7 @@ class FakeAppPlatform final : public app::AppPlatform
     int RunCalls()
     {
         int ran = 0;
-        while (!calls_.empty())
+        while (!calls_.empty() && !has_process_ended_)
         {
             auto call = std::move(calls_.front());
             calls_.pop_front();
@@ -599,12 +718,22 @@ class FakeAppPlatform final : public app::AppPlatform
         @return  true when a handler ran */
     bool RequestQuit()
     {
-        if (!quit_handler_)
+        if (!terminate_->HasQuitHandler())
         {
             return false;
         }
-        const auto handler = quit_handler_;
-        handler();
+        reply_.reset();
+        switch (terminate_->ShouldTerminate())
+        {
+        case app::TerminateAnswer::kNow:
+            Reply(true); // NSTerminateNow: the app's ending ran inside the request, and the process ends
+            break;
+        case app::TerminateAnswer::kLater:
+            break; // NSTerminateLater: the reply comes when the person answers
+        case app::TerminateAnswer::kCancel:
+            reply_ = false;
+            break;
+        }
         return true;
     }
 
@@ -761,6 +890,20 @@ class FakeAppPlatform final : public app::AppPlatform
     bool refuse_windows{false}; ///< OpenWindow gives null while set, as a platform with no display does
 
   private:
+    /** The answer the system is given: recorded; a yes ends the process, stopping the loop for good.
+        @param is_ending  true lets the process end */
+    void Reply(bool is_ending)
+    {
+        reply_ = is_ending;
+        if (is_ending)
+        {
+            has_process_ended_ = true;
+            const std::lock_guard<std::mutex> lock(mutex_);
+            quit_ = true;
+            wakes_.notify_all();
+        }
+    }
+
     friend class FakeAppWindow;
 
     /** A timer StartTimer started. */
@@ -785,13 +928,26 @@ class FakeAppPlatform final : public app::AppPlatform
         std::function<void()> ready;  ///< what FireDescriptor runs
     };
 
-    std::map<int, Watch>         watches_;             ///< the watches by token
-    int                          last_watch_token_{0}; ///< the last token a watch was given
-    std::vector<FakeAppWindow *> windows_;             ///< the windows open, not owned
-    std::vector<view::MenuItem>  menu_;                ///< the menu SetMenu set
-    std::function<void(int)>     chosen_;              ///< SetMenu's chosen
-    std::function<void()>        quit_handler_;        ///< SetQuitHandler's handler
-    app::OpenFileQueue           open_files_;          ///< the opened files, held until SetOpenFilesHandler's handler
+    std::map<int, Watch>         watches_;                  ///< the watches by token
+    int                          last_watch_token_{0};      ///< the last token a watch was given
+    std::vector<FakeAppWindow *> windows_;                  ///< the windows open, not owned
+    std::vector<view::MenuItem>  menu_;                     ///< the menu SetMenu set
+    std::function<void(int)>     chosen_;                   ///< SetMenu's chosen
+    bool                         is_in_query_{false};       ///< QueryEndSession's handler is running
+    bool                         is_query_declined_{false}; ///< the app canceled inside that handler
+    bool                         is_block_shown_{false};    ///< a session query was answered with a reason
+    std::function<std::string()> session_query_handler_;    ///< SetSessionQueryHandler's handler
+    std::optional<bool>          reply_;                    ///< TerminateReply's answer
+    bool                         has_process_ended_{false}; ///< a terminate request was answered yes
+    std::function<void()>        session_end_handler_;      ///< SetSessionEndHandler's handler
+    std::function<void()>        quit_handler_;             ///< SetQuitHandler's handler
+    std::function<void()>        end_handler_;              ///< SetEndHandler's handler
+    /** The terminate requests' answers, as the macOS platform gives them: the reply recorded, a yes ending the
+        process; a deferred call run after the current event, as CallSoon's are. */
+    std::shared_ptr<app::TerminateRequest> terminate_{
+        std::make_shared<app::TerminateRequest>([this](bool is_ending) { Reply(is_ending); },
+                                                [this](std::function<void()> call) { CallSoon(std::move(call)); })};
+    app::OpenFileQueue open_files_; ///< the opened files, held until SetOpenFilesHandler's handler
     /** SetMenuBar's bar, shared with the drawn bars. */
     std::shared_ptr<app::MenuBarController> bar_{std::make_shared<app::MenuBarController>()};
 };

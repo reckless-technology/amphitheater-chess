@@ -291,6 +291,14 @@ class ZoomView final : public View, private Host
         Repaint(scaled.SmallestIntegerContainer().Expanded(1));
     }
 
+    /** The content's requests are cut as the window's are: when this view's own host cuts, so does the tree inside.
+        @return  what this view's own host answers; false with none */
+    bool DoesClipInvalidations() const override
+    {
+        const Host *h = host();
+        return h != nullptr && h->DoesClipInvalidations();
+    }
+
     /** A popup of the content's: its content shown at this zoom (ZoomedPopup) in a popup of the window's.
         @param popup_content    the popup's view tree; the caller owns it and keeps it alive while the popup is open
         @param at               the popup's top left, in the content's coordinates, in pixels
@@ -316,6 +324,13 @@ class ZoomView final : public View, private Host
     void RequestKeyboardFocus(View *view) override
     {
         router_.Focus(view);
+    }
+
+    /** The content's capture of keys: held by its router, which this view's keys reach.
+        @param taker  takes each key with a stroke first; empty to end */
+    void SetKeyCapture(std::function<bool(const KeyEvent &key)> taker) override
+    {
+        router_.SetKeyCapture(std::move(taker));
     }
 
     /** The router's word that a view of the content has the keyboard or none does: this view takes the window's
@@ -370,6 +385,17 @@ class ZoomView final : public View, private Host
         else
         {
             call();
+        }
+    }
+
+    /** The window's call after a wait; dropped in no window.
+        @param milliseconds  the least time to wait, in milliseconds
+        @param call          what to run, once */
+    void CallAfter(int milliseconds, std::function<void()> call) override
+    {
+        if (Host *h = host())
+        {
+            h->CallAfter(milliseconds, std::move(call));
         }
     }
 

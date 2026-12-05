@@ -34,6 +34,7 @@
 
 #include "ClipboardMac.h"
 #include "GpuPresenterMac.h"
+#include "KeyCodeShortcut.h"
 #include "LocalFileOpening.h"
 #include "SkiaCanvas.h"
 #include "Window.h"
@@ -450,6 +451,11 @@ class MacSurface : public view::Host
             GpuInvalidate(area); // painted on the frame's tick, never through drawRect:
             return;
         }
+        gate_.RequestDraw();
+        if (!gate_.MayDraw())
+        {
+            return; // remembered: AppKit is not asked to draw a window nobody sees, and the whole is drawn as it shows
+        }
         [view_ setNeedsDisplayInRect:NSMakeRect(area.x() * scale_, area.y() * scale_, area.width() * scale_,
                                                 area.height() * scale_)];
     }
@@ -478,6 +484,19 @@ class MacSurface : public view::Host
         });
     }
 
+    void CallAfter(int milliseconds, std::function<void()> call) override
+    {
+        auto                      shared = std::make_shared<std::function<void()>>(std::move(call));
+        const std::weak_ptr<char> alive  = lifetime_;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(milliseconds) * NSEC_PER_MSEC),
+                       dispatch_get_main_queue(), ^{
+                         if (!alive.expired())
+                         {
+                             (*shared)();
+                         }
+                       });
+    }
+
     /** The cursor over the surface, set now and kept for the NSView's cursor rects.
         @param cursor  the cursor the view under the pointer asked for */
     void SetCursor(view::Cursor cursor) override
@@ -492,6 +511,13 @@ class MacSurface : public view::Host
     void RequestKeyboardFocus(view::View *view) override
     {
         router_.Focus(view);
+    }
+
+    /** The router takes every key with a stroke first while a capture is set (Host::SetKeyCapture).
+        @param taker  takes each such key first; empty to end */
+    void SetKeyCapture(std::function<bool(const view::KeyEvent &key)> taker) override
+    {
+        router_.SetKeyCapture(std::move(taker));
     }
 
     void KeyboardFocusChanged(bool a_view_has_it) override
@@ -730,6 +756,11 @@ class MacSurface : public view::Host
         {
             return; // the Metal layer over the view shows the frame, and the view's own layer is not drawn
         }
+        if (!gate_.MayDraw())
+        {
+            return; // nobody can see it: AppKit's draw is answered with nothing, and the view drawn whole as it shows
+        }
+        gate_.TakeDraw();
         const CGFloat backing = [[view_ window] backingScaleFactor] > 0 ? [[view_ window] backingScaleFactor] : 2.0;
         const NSRect  bounds  = [view_ bounds];
         const int     pw      = static_cast<int>(std::ceil(bounds.size.width * backing));
@@ -894,7 +925,16 @@ class MacSurface : public view::Host
         return false;
     }
 
+    /** The rule for a window nobody can see (window/VisibilityGate.h): whether the tree is drawn and frames asked for.
+        @return  the gate */
+    VisibilityGate &gate() noexcept
+    {
+        return gate_;
+    }
+
   protected:
+    VisibilityGate gate_; ///< whether the window may draw and be given frames, by what AppKit says of it.
+
     /** The part of the root to paint again on the GPU, while IsDrawnOnTheGpu says the tree is drawn there.
         @param area  the part, in the root's coordinates */
     virtual void GpuInvalidate(gfx::RectI area)
@@ -1039,7 +1079,17 @@ class MacPopup final : public view::Popup, public MacSurface
         monitor_ = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown |
                                                                  NSEventMaskOtherMouseDown
                                                          handler:^NSEvent *(NSEvent *event) {
-                                                           const NSPoint     p = [NSEvent mouseLocation];
+                                                           // Where the press is, from the event itself: the cursor's
+                                                           // place
+                                                           // ([NSEvent mouseLocation]) is the press's only when the
+                                                           // pointer moved to it first, and input that does not move it
+                                                           // (accessibility, synthetic events) would read as a press
+                                                           // outside the popup.
+                                                           NSPoint p = event.locationInWindow;
+                                                           if (event.window != nil)
+                                                           {
+                                                               p = [event.window convertPointToScreen:p];
+                                                           }
                                                            const gfx::PointI at{static_cast<int>(std::lround(p.x)),
                                                                                 static_cast<int>(std::lround(p.y))};
                                                            if (!self->Contains(at) && self->outside_)
@@ -1143,6 +1193,8 @@ class MacChildWindow final : public ChildWindow, public MacSurface
         : MacSurface(root, scale, NSMakeRect(0, 0, width * scale, height * scale))
     {
         [parent addSubview:view_];
+        WatchTheVisibility();
+        RefreshVisibility(); // a window made in one that is not on screen starts hidden
     }
 
     /** The frame timer invalidated and the display clock stopped, before the view they tick can go; and the GPU let
@@ -1155,6 +1207,7 @@ class MacChildWindow final : public ChildWindow, public MacSurface
         link_watch_ = nil;
         [timer_ invalidate];
         timer_ = nil;
+        StopWatchingTheVisibility();
         StopWatchingTheOcclusion();
         gpu_surface_.reset();
         gpu_.reset();
@@ -1271,6 +1324,35 @@ class MacChildWindow final : public ChildWindow, public MacSurface
 
     /** In a window that is on screen and not in the Dock, and not hidden in it by the host.
         @return true when the window shows */
+    /** Tracked from AppKit's occlusion and miniaturize notifications, with a slow watch while hidden.
+        @return  true when a person can see the window */
+    bool IsVisibleOnScreen() const override
+    {
+        return gate_.IsVisible();
+    }
+
+    void SetHiddenFrameInterval(int milliseconds) override
+    {
+        gate_.SetHiddenFrameInterval(milliseconds);
+    }
+
+    void SetDrawsWhileHidden(bool does_draw) override
+    {
+        gate_.SetDrawsWhileHidden(does_draw);
+        if (does_draw)
+        {
+            if (gpu_)
+            {
+                GpuInvalidate(WholeRoot());
+            }
+            else
+            {
+                [view_ setNeedsDisplay:YES];
+            }
+        }
+        ScheduleGpuPaint();
+    }
+
     bool Showing() const override
     {
         NSWindow *window = [view_ window];
@@ -1337,6 +1419,90 @@ class MacChildWindow final : public ChildWindow, public MacSurface
         StartPlatformTimer();
     }
 
+    /** A steady clock's reading in milliseconds, for the hidden frame interval.
+        @return  milliseconds on the media clock */
+    static std::int64_t NowMilliseconds()
+    {
+        return static_cast<std::int64_t>(CACurrentMediaTime() * 1000.0);
+    }
+
+    /** Whether a person can see the window now, as AppKit says: in a window that is ordered in, not miniaturized, not
+        hidden, and whose occlusion state has the visible bit - which a minimized, ordered out, fully covered or
+        other-space window has not.
+        @return  true when the window is on a screen a person can see */
+    bool ReadVisibility() const
+    {
+        NSWindow *window = [view_ window];
+        return Showing() && ([window occlusionState] & NSWindowOcclusionStateVisible) != 0;
+    }
+
+    /** The visibility read again, after a notification or at the watch's tick, and the gate told. A window that shows
+        is drawn whole at once and takes its frame source back; one that hides lets it go.
+        */
+    void RefreshVisibility()
+    {
+        if (view_ == nil || !gate_.SetVisible(ReadVisibility()))
+        {
+            return;
+        }
+        if (gate_.IsVisible())
+        {
+            if (gpu_)
+            {
+                GpuInvalidate(WholeRoot());
+            }
+            else
+            {
+                [view_ setNeedsDisplay:YES];
+            }
+        }
+        ScheduleGpuPaint(); // the frame source is left as it is: the link falls silent and returns by itself
+    }
+
+    /** Whether the frame callback runs at this tick: while the window shows, or where the product asked for frames off
+        a screen (FrameRequest::keeps_frames_off_screen), or at the hidden interval it asked for. Never decides drawing.
+        @return  true when the callback runs now */
+    bool IsFrameWanted()
+    {
+        return gate_.IsFrameCallbackDue(NowMilliseconds()) || request_.keeps_frames_off_screen;
+    }
+
+    /** The notifications that change what a person can see - occlusion, miniaturizing and deminiaturizing -
+        watched, each read again through RefreshVisibility. The watch timer catches what no notification announces: a
+        view put into a window, or a hidden ancestor. */
+    void WatchTheVisibility()
+    {
+        MacChildWindow *self  = this;
+        NSArray        *names = @[
+            NSWindowDidChangeOcclusionStateNotification, NSWindowDidMiniaturizeNotification,
+            NSWindowDidDeminiaturizeNotification
+        ];
+        visibility_watches_ = [NSMutableArray array];
+        for (NSNotificationName name in names)
+        {
+            id watch = [[NSNotificationCenter defaultCenter] addObserverForName:name
+                                                                         object:nil
+                                                                          queue:nil
+                                                                     usingBlock:^(NSNotification *note) {
+                                                                       if (note.object == [self->view_ window])
+                                                                       {
+                                                                           self->RefreshVisibility();
+                                                                       }
+                                                                     }];
+            [visibility_watches_ addObject:watch];
+        }
+    }
+
+    /** The visibility notifications dropped. */
+    void StopWatchingTheVisibility()
+    {
+        for (id watch in visibility_watches_)
+        {
+            [[NSNotificationCenter defaultCenter] removeObserver:watch];
+        }
+        visibility_watches_ = nil;
+    }
+
     /** The timer the window has always used, running the frame callback at a sixtieth. */
     void StartPlatformTimer()
     {
@@ -1344,7 +1510,8 @@ class MacChildWindow final : public ChildWindow, public MacSurface
         timer_               = [NSTimer scheduledTimerWithTimeInterval:1.0 / 60.0
                                                                repeats:YES
                                                                  block:^(NSTimer *) {
-                                                     if (self->frame_)
+                                                     self->RefreshVisibility();
+                                                     if (self->frame_ && self->IsFrameWanted())
                                                      {
                                                          self->frame_();
                                                      }
@@ -1381,7 +1548,7 @@ class MacChildWindow final : public ChildWindow, public MacSurface
         is_link_silent_ = true;
         pacing_         = {
             FramePacing::kPlatformTimer, 0, pacing_.display_hertz, 0.0, FramePacingFallback::kDisplayLinkSilent, 0};
-        if (request_.keeps_frames_off_screen)
+        if (request_.keeps_frames_off_screen || gate_.DoesDrawWhileHidden())
         {
             StartPlatformTimer();
         }
@@ -1395,6 +1562,7 @@ class MacChildWindow final : public ChildWindow, public MacSurface
         @param period_seconds  the display's refresh period, in seconds; 0 where the link did not say */
     void PacedTick(double tick_seconds, double period_seconds)
     {
+        RefreshVisibility(); // the first tick of a link that came back is also word that the window shows
         last_tick_seconds_ = CACurrentMediaTime();
         if (is_link_silent_)
         {
@@ -1461,7 +1629,7 @@ class MacChildWindow final : public ChildWindow, public MacSurface
         {
             gpu_->AcquireBackBuffer();
         }
-        if (frame_)
+        if (frame_ && IsFrameWanted())
         {
             frame_();
         }
@@ -1534,6 +1702,11 @@ class MacChildWindow final : public ChildWindow, public MacSurface
         {
             return;
         }
+        if (!gate_.MayDraw())
+        {
+            return; // nothing is drawn for a window nobody can see: `gpu_dirty_` is kept, and painted as it shows
+        }
+        gate_.TakeDraw();
         const CGFloat backing = [[view_ window] backingScaleFactor] > 0 ? [[view_ window] backingScaleFactor] : 2.0;
         const NSRect  bounds  = [view_ bounds];
         const int     pw      = static_cast<int>(std::ceil(bounds.size.width * backing));
@@ -1760,6 +1933,7 @@ class MacChildWindow final : public ChildWindow, public MacSurface
     /** The view's redraw policy before the GPU, put back with the CPU raster. */
     NSViewLayerContentsRedrawPolicy redraw_policy_{NSViewLayerContentsRedrawDuringViewResize};
     id occlusion_watch_{nil}; ///< The watch on the window's occlusion, while on the GPU; nil while there is none.
+    NSMutableArray *visibility_watches_{nil}; ///< The notifications that follow the window's visibility.
 };
 
 float DisplayScaleOf(void *)
@@ -1906,6 +2080,18 @@ reckless::view::KeyEvent KeyOf(NSEvent *event)
     using reckless::view::Key;
     reckless::view::KeyEvent key;
     key.modifiers = MacSurface::ModifiersOf([event modifierFlags]);
+    {
+        // The stroke as the menu shortcuts name it: Command as the primary modifier, Control as itself.
+        const NSEventModifierFlags flags = [event modifierFlags];
+        reckless::view::Shortcut   modifiers;
+        modifiers.control        = (flags & NSEventModifierFlagControl) != 0;
+        modifiers.primary        = (flags & NSEventModifierFlagCommand) != 0;
+        modifiers.shift          = (flags & NSEventModifierFlagShift) != 0;
+        modifiers.alt            = (flags & NSEventModifierFlagOption) != 0;
+        NSString      *typed     = [event charactersByApplyingModifiers:0];
+        const char32_t character = typed.length == 1 ? static_cast<char32_t>([typed characterAtIndex:0]) : char32_t{0};
+        key.stroke               = reckless::app::KeyCodeStroke([event keyCode], character, modifiers);
+    }
     if (const Key named = NamedKeyOfMacKeyCode([event keyCode]); named != Key::kNone)
     {
         key.key = named;

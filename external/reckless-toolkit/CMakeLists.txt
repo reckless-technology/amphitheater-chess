@@ -41,6 +41,9 @@ set(RECKLESS_TOOLKIT_DIR "${CMAKE_CURRENT_SOURCE_DIR}" CACHE INTERNAL "The toolk
 if(PROJECT_IS_TOP_LEVEL)
     set(CMAKE_CXX_STANDARD 20)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
+    # Strict ISO (-std=c++20, not gnu++20), so -Wpedantic sees every extension the code leans on.
+    set(CMAKE_CXX_EXTENSIONS OFF)
+    set(CMAKE_C_EXTENSIONS OFF)
     if(MSVC)
         # The static runtime, as every binary built on the toolkit links it, so a plug-in loads in any host.
         set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -88,17 +91,19 @@ include(ToolkitPins)
 include(RecklessEmbed)  # reckless_embed, reckless_embedded_bytes, reckless_module_assets: files inside a binary
 include(RecklessBundle) # reckless_bundle_icon and the rest: what a bundle carries beside its module
 
-# The strict warning set on every compiler, for every target the toolkit (and a product) owns. Deliberately not errors:
-# a new compiler release must not break the build. The code is kept warning-free on gcc, clang and MSVC. The flags
-# follow the compiler's command line, not its make: MSVC is true for cl and for clang-cl, which takes cl's spelling and
-# reads -Wall as clang's -Weverything, and false for clang++ on Windows, which takes the GNU spelling. A product that
+# The strict warning set on every compiler, for every target the toolkit (and a product) owns, and every warning an
+# error: the code is kept warning-free on gcc, clang, MSVC and clang-cl, and a warning that appears is fixed where it
+# is, not tolerated. The flags follow the compiler's command line, not its make: MSVC is true for cl and for clang-cl,
+# which takes cl's spelling (/WX) and reads -Wall as clang's -Weverything, and false for clang++ on Windows, which
+# takes the GNU spelling. The set is on this target and not on CMAKE_CXX_FLAGS because third-party code (the fetched
+# dependencies and GoogleTest, which does not compile under a global -Wpedantic) keeps its own flags. A product that
 # defines the target first keeps its own.
 if(NOT TARGET reckless_warnings)
     add_library(reckless_warnings INTERFACE)
     if(MSVC)
-        target_compile_options(reckless_warnings INTERFACE /W4 /permissive-)
+        target_compile_options(reckless_warnings INTERFACE /W4 /WX /permissive-)
     else()
-        target_compile_options(reckless_warnings INTERFACE -Wall -Wextra -Wpedantic)
+        target_compile_options(reckless_warnings INTERFACE -Wall -Wextra -Wpedantic -Werror)
     endif()
 endif()
 
@@ -110,6 +115,21 @@ if(RECKLESS_TOOLKIT_BUILD_TESTS)
     if(PROJECT_IS_TOP_LEVEL)
         enable_testing()
     endif()
+    # reckless_fetch_content's shared download cache and its retries, in CMake's script mode with a local file:// URL
+    # for the host (tests/check_download_cache.cmake). The refusal of a file that is not the pin is a configure error, so
+    # that test passes on the error's own words.
+    foreach(download_case fetch_writes_cache cache_hit_no_fetch cache_wrong_hash cache_from_environment no_cache
+                          retry_succeeds retry_gives_up no_cache_left_after_wrong_hash)
+        add_test(NAME download_${download_case}
+                 COMMAND ${CMAKE_COMMAND} -DCASE=${download_case} -DCMAKE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/cmake
+                         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/download-test/${download_case}
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_download_cache.cmake)
+    endforeach()
+    add_test(NAME download_upstream_wrong_hash
+             COMMAND ${CMAKE_COMMAND} -DCASE=upstream_wrong_hash -DCMAKE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/cmake
+                     -DWORK=${CMAKE_CURRENT_BINARY_DIR}/download-test/upstream_wrong_hash
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_download_cache.cmake)
+    set_tests_properties(download_upstream_wrong_hash PROPERTIES PASS_REGULAR_EXPRESSION "is not the pinned file")
     # GoogleTest for the gtest suites: gtest alone, nothing here mocks, and gmock is four more libraries to compile.
     if(NOT TARGET GTest::gtest)
         set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
@@ -233,6 +253,17 @@ if(RECKLESS_BUILD_AUDIO)
             # reckless_audio_devices below).
             list(APPEND RECKLESS_AUDIO_APIS "ALSA (the toolkit's own)" "ALSA sequencer (the toolkit's own)")
         endif()
+        # libdbus is loaded by name at run time too (audio/linux/DBusLoader.cpp), for the device reservation: nothing is
+        # linked and no D-Bus header is needed to build.
+        add_library(reckless_dbus_loader STATIC "${CMAKE_CURRENT_SOURCE_DIR}/audio/linux/DBusLoader.cpp")
+        target_include_directories(reckless_dbus_loader PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/audio/linux")
+        target_link_libraries(reckless_dbus_loader PRIVATE reckless_warnings ${CMAKE_DL_LIBS})
+        set_target_properties(reckless_dbus_loader PROPERTIES POSITION_INDEPENDENT_CODE ON)
+        # libpulse likewise (audio/linux/PulseLoader.cpp), to put the desktop's sound back after a card is released.
+        add_library(reckless_pulse_loader STATIC "${CMAKE_CURRENT_SOURCE_DIR}/audio/linux/PulseLoader.cpp")
+        target_include_directories(reckless_pulse_loader PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/audio/linux")
+        target_link_libraries(reckless_pulse_loader PRIVATE reckless_warnings ${CMAKE_DL_LIBS})
+        set_target_properties(reckless_pulse_loader PROPERTIES POSITION_INDEPENDENT_CODE ON)
         find_path(RECKLESS_JACK_INCLUDE_DIR jack/jack.h)
         if(RECKLESS_JACK_INCLUDE_DIR)
             # Every JACK function the toolkit calls must be one the loader stands in for: a call JackNames.h lacks
@@ -508,19 +539,41 @@ target_link_libraries(reckless_app_shell
 # ---------------------------------------------------------------------------------------------------------------
 # The audio device layer: header only but for the devices, namespace reckless::audio, included by bare name - the
 # device and MIDI interfaces (AudioDevice.h), the settings an app keeps (AudioSettings.h: reckless-technology/<name>/
-# audio.json) and an offline device for the suites (OfflineDevice.h). The devices themselves are reckless_audio_devices,
-# with the toolkit's own back ends on each platform's API (audio/mac/, audio/win/, audio/linux/).
+# audio.json), what every back end's MIDI output is built from (MidiOutputQueue.h, MidiOutputPorts.h and
+# MidiOutputSender.h) and an offline device for the suites (OfflineDevice.h). The devices themselves are
+# reckless_audio_devices, with the toolkit's own back ends on each platform's API (audio/mac/, audio/win/,
+# audio/linux/).
 # ---------------------------------------------------------------------------------------------------------------
 add_library(reckless_common_audio INTERFACE)
 target_include_directories(reckless_common_audio INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/audio")
 target_link_libraries(reckless_common_audio INTERFACE reckless_common_core)
+
+# The standing a real stream's callback thread has on this platform, for a thread an app paces with no device behind
+# it - a simulated or offline device run against the clock (RealtimeThread.h, JoinPacedAudioThread; the PacedStream
+# constructor of RealtimeThreadScope.h): Linux's round-robin scheduling, Windows' multimedia scheduler, macOS's
+# time-constraint policy, from the headers the back ends' own joins use. Needs nothing of the device layer, so it is
+# built whether or not that is.
+add_library(reckless_audio_realtime STATIC audio/RealtimeStanding.cpp)
+target_link_libraries(reckless_audio_realtime PUBLIC reckless_common_audio PRIVATE Threads::Threads reckless_warnings)
+if(WIN32)
+    target_link_libraries(reckless_audio_realtime PRIVATE avrt) # the multimedia scheduler
+endif()
+
+# The device reservation's logic (audio/linux/CardReservation.cpp): the freedesktop protocol written on a seam with no
+# D-Bus and no ALSA in it, so its suite runs on every platform, hosted runners included
+# (docs/audio/device-reservation.md).
+add_library(reckless_card_reservation STATIC audio/linux/CardReservation.cpp audio/linux/DesktopSound.cpp)
+target_include_directories(reckless_card_reservation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/audio/linux")
+target_link_libraries(reckless_card_reservation PRIVATE reckless_warnings)
+set_target_properties(reckless_card_reservation PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(RECKLESS_BUILD_AUDIO)
     # DeviceBackends.cpp is the only place that knows which back ends this build carries, and the one a product calls
     # through: it assembles them by hand, since a self-registering back end in a translation unit nothing references
     # is stripped from this static library by the linker (audio/DeviceBackends.h says so at length).
     add_library(reckless_audio_devices STATIC audio/DeviceBackends.cpp)
-    target_link_libraries(reckless_audio_devices PUBLIC reckless_common_audio PRIVATE Threads::Threads reckless_warnings)
+    target_link_libraries(reckless_audio_devices PUBLIC reckless_common_audio reckless_audio_realtime
+                                                 PRIVATE Threads::Threads reckless_warnings)
     if(APPLE)
         # CoreAudio, the toolkit's own back end on the HAL (audio/mac/CoreAudioDevice.cpp), and MIDI on CoreMIDI
         # (audio/mac/CoreMidi.cpp).
@@ -539,8 +592,10 @@ if(RECKLESS_BUILD_AUDIO)
     if(NOT APPLE AND NOT WIN32 AND ALSA_FOUND)
         # ALSA, the toolkit's own back ends on alsa-lib: its PCMs (audio/linux/AlsaDevice.cpp) and its sequencer's MIDI
         # (audio/linux/AlsaMidi.cpp).
-        target_sources(reckless_audio_devices PRIVATE audio/linux/AlsaDevice.cpp audio/linux/AlsaMidi.cpp)
-        target_link_libraries(reckless_audio_devices PRIVATE ALSA::ALSA)
+        target_sources(reckless_audio_devices PRIVATE audio/linux/AlsaDevice.cpp audio/linux/AlsaMidi.cpp
+                                                      audio/linux/DBusReservationBus.cpp audio/linux/PulseServer.cpp)
+        target_link_libraries(reckless_audio_devices PRIVATE ALSA::ALSA reckless_dbus_loader reckless_pulse_loader
+                                                             reckless_card_reservation)
         target_compile_definitions(reckless_audio_devices PRIVATE RECKLESS_AUDIO_ALSA)
     endif()
     if(TARGET reckless_jack_loader)
@@ -667,12 +722,15 @@ if(RECKLESS_TOOLKIT_BUILD_TESTS)
     # The views, the series' panel, a picture kept between paints and the window's shell (window/ShellView.h, header
     # only, on the views alone) with the licence's card on a store of the suite's own, its licences the shared vectors';
     # and the raw keys a window delivers (window/RawKey.h), how it paces its frame callback (window/FramePacing.h) and
-    # what it decides about drawing on the GPU (window/GpuDrawing.h), whose policies need no window, display, keyboard,
-    # display clock or GPU and so are held on every platform and in the builds with no GUI.
+    # what it decides about drawing on the GPU (window/GpuDrawing.h), the list of rectangles it paints again
+    # (window/DirtyRegion.h) and the request a view's host cuts to what shows (tests/test_dirty_region.cpp), whose
+    # policies need no window, display, keyboard, display clock or GPU and so are held on every platform and in the
+    # builds with no GUI.
     add_executable(reckless_view_test tests/test_view.cpp tests/test_panel.cpp tests/test_cached_picture.cpp
                                       tests/test_shell_view.cpp tests/test_list_view.cpp
                                       tests/test_text_view.cpp tests/test_raw_keys.cpp
-                                      tests/test_frame_pacing.cpp tests/test_gpu_drawing.cpp)
+                                      tests/test_frame_pacing.cpp tests/test_gpu_drawing.cpp
+                                      tests/test_visibility_gate.cpp tests/test_dirty_region.cpp)
     target_compile_definitions(reckless_view_test PRIVATE
         RECKLESS_LICENCE_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/licence/tests/vectors.json")
     target_link_libraries(reckless_view_test PRIVATE reckless_window_headers reckless_core_preset_files
@@ -732,14 +790,17 @@ inline constexpr EmbeddedFile kEmbeddedFiles[] = {
         add_test(NAME embedded_${table} COMMAND reckless_embedded_test_${table})
     endforeach()
 
-    # The audio device layer on the offline device and its arithmetic: the settings an app keeps, and Windows Audio's
-    # formats, periods and capture ring, which need no Windows.
+    # The audio device layer on the offline device and its arithmetic: the settings an app keeps, Windows Audio's
+    # formats, periods and capture ring, which need no Windows, and MIDI output's queue, schedule and sender.
     add_executable(reckless_audio_test tests/test_audio_settings.cpp tests/test_wasapi_formats.cpp
                                        tests/test_asio_formats.cpp tests/test_win_midi_formats.cpp
                                        tests/test_core_midi_formats.cpp tests/test_realtime_threads.cpp
-                                       tests/test_stream_format.cpp tests/test_channel_names.cpp)
-    target_link_libraries(reckless_audio_test PRIVATE reckless_common_audio reckless_toolkit_test_support
-                                                      reckless_warnings GTest::gtest_main)
+                                       tests/test_stream_format.cpp tests/test_channel_names.cpp
+                                       tests/test_midi_output.cpp tests/test_card_reservation.cpp tests/test_desktop_sound.cpp)
+    target_link_libraries(reckless_audio_test PRIVATE reckless_common_audio reckless_audio_realtime
+                                                      reckless_card_reservation
+                                                      reckless_toolkit_test_support reckless_warnings
+                                                      GTest::gtest_main)
     if(WIN32)
         target_link_libraries(reckless_audio_test PRIVATE avrt) # the multimedia scheduler, which the join test calls
     endif()
@@ -785,7 +846,8 @@ inline constexpr EmbeddedFile kEmbeddedFiles[] = {
     # an app suite of its own: vst-plugins' reckless_app_test, its Standalone's.
     add_executable(reckless_app_shell_test tests/test_post_queue.cpp tests/test_fake_app_platform.cpp
                                            tests/test_app_shell.cpp tests/test_menu_bar.cpp tests/test_window_sizes.cpp
-                                           tests/test_window_place.cpp tests/test_full_screen.cpp tests/test_open_file_queue.cpp)
+                                           tests/test_window_place.cpp tests/test_full_screen.cpp tests/test_open_file_queue.cpp
+                                           tests/test_terminate_request.cpp tests/test_keypad_keys.cpp)
     target_link_libraries(reckless_app_shell_test PRIVATE reckless_app_shell reckless_toolkit_test_support
                                                           reckless_warnings GTest::gtest_main)
     add_test(NAME app COMMAND reckless_app_shell_test)
@@ -846,6 +908,23 @@ inline constexpr EmbeddedFile kEmbeddedFiles[] = {
         endif()
         add_test(NAME app_menu COMMAND reckless_app_menu_test)
         set_tests_properties(app_menu PROPERTIES LABELS window RESOURCE_LOCK display TIMEOUT 5)
+
+        # macOS's terminate request end to end, on the real AppKit and the real app runner: the suite starts itself
+        # again as a child for each case - the app menu's Quit agreed to at once, a card answered Save, Don't Save or
+        # Cancel, the Dock's quit Apple event, SIGTERM - and holds, with a bound on each wait, that the child ends with
+        # the app's ending run (or, canceled, goes on). A fake platform cannot see the deadlock this guards against:
+        # AppKit answering inside a nested loop of its own while `[NSApp run]` never returns. Its own main, not
+        # gtest_main, since the child is the same binary. TIMEOUT: seven children, each ending in under a second when
+        # it works and bounded at 15 s inside the suite when it does not - so 120 lets every case report its hang.
+        if(APPLE)
+            add_executable(reckless_app_terminate_test tests/test_app_terminate_mac.mm)
+            target_link_libraries(reckless_app_terminate_test PRIVATE reckless_app_platform reckless_app_shell
+                                                                      reckless_warnings GTest::gtest
+                                                                      "-framework AppKit" "-framework CoreServices")
+            target_compile_options(reckless_app_terminate_test PRIVATE -fobjc-arc)
+            add_test(NAME app_terminate COMMAND reckless_app_terminate_test)
+            set_tests_properties(app_terminate PROPERTIES LABELS window RESOURCE_LOCK display TIMEOUT 120)
+        endif()
     endif()
 endif()
 
@@ -946,6 +1025,9 @@ if(RECKLESS_TOOLKIT_BUILD_TESTS AND TARGET reckless_audio_devices)
             target_compile_definitions(${target} PRIVATE RECKLESS_AUDIO_TEST_JACK)
         endif()
         if(NOT APPLE AND NOT WIN32 AND TARGET ALSA::ALSA)
+            # The reservation cases on the loopback card: a bus of the test's own, spoken to through the loader.
+            target_link_libraries(${target} PRIVATE reckless_dbus_loader reckless_card_reservation)
+            target_compile_definitions(${target} PRIVATE RECKLESS_AUDIO_TEST_RESERVATION)
             # The MIDI test's own sequencer port, which sends what the ALSA sequencer back end must carry.
             target_link_libraries(${target} PRIVATE ALSA::ALSA)
             target_compile_definitions(${target} PRIVATE RECKLESS_AUDIO_TEST_ALSA_SEQ)
@@ -966,6 +1048,19 @@ if(RECKLESS_TOOLKIT_BUILD_TESTS AND TARGET reckless_audio_devices)
     endfunction()
 
     reckless_audio_device_suite(reckless_audio_device_test audio_devices SOURCES tests/test_audio_devices.cpp)
+
+    if(NOT APPLE AND NOT WIN32 AND TARGET ALSA::ALSA)
+        # The device reservation on a bus daemon of the test's own (tests/test_reservation_bus.cpp): no sound card and no
+        # session bus of the desktop's is touched.
+        add_executable(reckless_reservation_bus_test tests/test_reservation_bus.cpp)
+        target_link_libraries(reckless_reservation_bus_test PRIVATE reckless_audio_devices reckless_dbus_loader
+                                                                    reckless_card_reservation reckless_warnings
+                                                                    reckless_toolkit_test_support GTest::gtest)
+        add_test(NAME reservation_bus COMMAND reckless_reservation_bus_test)
+        # 77 is the run's own "nothing here could run" (no dbus-daemon, no libdbus), a skip and not a pass; every case has
+        # a hard limit inside the run, so the 120 s is only the net under it.
+        set_tests_properties(reservation_bus PROPERTIES RUN_SERIAL TRUE TIMEOUT 120 SKIP_RETURN_CODE 77)
+    endif()
 endif()
 
 # What the directory that added the toolkit reads back: every pin (a product's third-party notices name them) and what
