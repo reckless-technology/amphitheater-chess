@@ -6,7 +6,7 @@ Reckless Amphitheater is a chess GUI and UCI engine host for Windows, macOS and 
 toolkit-free core and a command-line runner; the README is the long-form reference (the libraries, the threading
 model, the command line, the tests).
 
-**License:** free and open source under the GNU General Public License, version 3 or later (`LICENSE`). **The bundled
+**License:** free and open source under the GNU General Public License, version 3 only (`LICENSE`). **The bundled
 engines are aggregation, never linking**: the host only talks to them over UCI pipes and no engine code may come into
 this tree. The notices (`THIRD-PARTY-NOTICES.txt`) are written by `tools/third_party_notices.py <build-dir>` and CTest
 `notices` checks them. Detail, and the bundled engines' pins and stage rules:
