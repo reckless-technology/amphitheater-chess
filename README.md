@@ -110,7 +110,7 @@ however the host goes; on Linux and macOS each runs in a process group of its ow
 ## Building
 
 Set up a machine with `tools/setup-dev.ps1` (Windows) or `tools/setup-dev.sh` (Linux, macOS) - the compiler, CMake,
-Ninja, clang-format 22.1.8 and gcovr, a `.venv` with `tools/requirements.txt` (the icon's
+Ninja, clang-format 23.1.5 and gcovr, a `.venv` with `tools/requirements.txt` (the icon's
 renderer, below, and the suites' Python), the libraries the window links on Linux (X11, FreeType, fontconfig), the git
 hooks and the editor's extensions; `-Check` / `--check` only reports. In VS Code these are the "setup environment" and "check environment"
 tasks.
@@ -550,7 +550,7 @@ UndefinedBehaviorSanitizer, Linux coverage (gcovr, red under 90 % of `src/`'s li
 `src/app/Main.cpp`, which opens a window and runs in the window suites), Windows (MSVC, Release), macOS (universal on
 Apple silicon, each binary held to arm64 and x86_64 and to macOS 13.3, the x86_64 slice run under Rosetta, the app's
 bundle to its signature, the icon its plist names - `assets/icon/Icon.icns` byte for byte - and a plist that asks for
-no microphone), each platform's packages unsigned (above), clang-format 22.1.8, and `CI`, the one job to require.
+no microphone), each platform's packages unsigned (above), clang-format 23.1.5, and `CI`, the one job to require.
 Every job starts on a fresh machine and fetches nothing of its own: the toolkit's files are a subtree here,
 so a fork's pull request builds like any other. `.github/actions/cpp` installs what the image lacks - Ninja, the X11, FreeType and fontconfig headers and Xvfb from
 apt on Linux - and Python 3.13 with `tools/requirements.txt`, so the `icon` and `pieces_cburnett` checks run rather

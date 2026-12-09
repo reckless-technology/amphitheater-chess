@@ -317,7 +317,7 @@ jobs:
           packaging/macos/test-installer.sh build/ci-macos-dist "$version" "build/ci-macos-out/reckless-amphitheater-$version-macos.pkg"
           rm -rf build/ci-macos-dist build/ci-macos-out
 
-  # Every C++ file clang-format clean under the repository's .clang-format, with 22.1.8 from the PyPI wheel (the one
+  # Every C++ file clang-format clean under the repository's .clang-format, with 23.1.5 from the PyPI wheel (the one
   # version every Reckless repository formats with), in a venv of the job's own.
   format:
     name: clang-format
@@ -326,11 +326,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - name: clang-format 22.1.8
+      - name: clang-format 23.1.5
         run: |
           venv="$RUNNER_TEMP/clang-format"
           python3 -m venv "$venv"
-          "$venv/bin/pip" install --quiet 'clang-format==22.1.8'
+          "$venv/bin/pip" install --quiet 'clang-format==23.1.5'
           "$venv/bin/clang-format" --version
           files=$(git ls-files -- '*.h' '*.cpp' || true)
           echo "$(echo "$files" | grep -c . || true) files"
