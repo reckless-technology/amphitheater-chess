@@ -147,7 +147,7 @@ SearchInfo ParseInfoLine(std::string_view line);
 /** A "bestmove" line. */
 struct BestMove
 {
-    std::string move;                  ///< The move as written: "(none)" or "0000" when the engine has none, empty
+    std::string                move;   ///< The move as written: "(none)" or "0000" when the engine has none, empty
                                        ///< when the line names nothing.
     std::optional<std::string> ponder; ///< The move it would ponder on, if it named one.
 };
