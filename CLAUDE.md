@@ -54,7 +54,7 @@ On Windows everything runs natively (never WSL) in Visual Studio's developer env
 -host_arch=x64 -no_logo` puts cmake, ninja, cl and clang-cl on the PATH. `tools/setup-dev.ps1` / `tools/setup-dev.sh`
 set a machine up (VS Code: "setup environment"; `-Check` / `--check` only reports).
 
-- **Style:** pawnstar's `.clang-format`, clang-format 22.1.8 (core rules). Read comments in the diff after formatting: a
+- **Style:** pawnstar's `.clang-format`, clang-format 23.1.5 (core rules). Read comments in the diff after formatting: a
   block comment past 120 columns is reflowed badly and needs re-wrapping by hand. A lambda returning a reference is
   mangled by the aligned-declaration style: return a pointer.
 - **Naming:** PascalCase functions, `snake_case_` members, `kPascalCase` constants, `#pragma once`. Doxygen-style
