@@ -38,11 +38,12 @@ runs:
         if [ "$(uname -s)" = "Linux" ]; then
           sudo apt-get update -qq
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            ninja-build pkg-config libx11-dev libfreetype-dev libfontconfig1-dev xvfb xauth > /dev/null
+            ninja-build pkg-config libx11-dev libxext-dev libxpresent-dev libfreetype-dev libfontconfig1-dev xvfb \
+            xauth > /dev/null
           for tool in g++ cmake ninja pkg-config xvfb-run; do
             command -v "$tool" > /dev/null || { echo "::error::$tool is not on the runner's PATH"; exit 1; }
           done
-          for library in x11 freetype2 fontconfig; do
+          for library in x11 xext xpresent freetype2 fontconfig; do
             pkg-config --exists "$library" || { echo "::error::pkg-config finds no $library"; exit 1; }
           done
           mem_gb=$(( $(grep MemTotal /proc/meminfo | awk '{print $2}') / 1048576 ))
