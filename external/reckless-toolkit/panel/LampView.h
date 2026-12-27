@@ -35,8 +35,8 @@ class LampView final : public view::View
 
     /** A lamp that shows what it is fed: `accent` lights it, `rim` is its hairline, `initial_glow` is what it shows
         before its first Step.
-        @param accent        the colour that lights the jewel
-        @param rim           the colour of its hairline
+        @param accent        the color that lights the jewel
+        @param rim           the color of its hairline
         @param threshold     the change in glow, 0 to 1, worth a repaint
         @param initial_glow  the glow shown before the first Step, 0 to 1 */
     LampView(gfx::Color accent, gfx::Color rim, double threshold, double initial_glow = 0.0)
@@ -46,8 +46,8 @@ class LampView final : public view::View
 
     /** A lamp behind a filament: the target goes through a LampGlow with the filament's times; dark until its first
         Step.
-        @param accent     the colour that lights the jewel
-        @param rim        the colour of its hairline
+        @param accent     the color that lights the jewel
+        @param rim        the color of its hairline
         @param threshold  the change in glow, 0 to 1, worth a repaint
         @param filament   the rise and fall times of the glow */
     LampView(gfx::Color accent, gfx::Color rim, double threshold, Filament filament)
@@ -58,6 +58,15 @@ class LampView final : public view::View
     /** A flag is neither a threshold nor a glow: a filament is a Filament. (A bool would otherwise convert to the
         threshold and compile.) */
     LampView(gfx::Color, gfx::Color, bool, double) = delete;
+
+    /** Opts the lamp in to the legible style (look::DrawLegibleLamp): its fill, rim and center come from `style`, and
+        `accent` gives the hue. A lamp never given a style draws look::DrawLamp as it always did.
+        @param style  the product's unlit value, rim pair and center */
+    void SetLegibleStyle(const look::LegibleLampStyle &style)
+    {
+        legible_style_ = style;
+        Repaint();
+    }
 
     /** One display frame, `seconds` long: the target through the filament if there is one, then a repaint when the
         glow moved by more than the threshold.
@@ -89,13 +98,18 @@ class LampView final : public view::View
         @param c  the canvas, in the view's local pixels */
     void Paint(gfx::Canvas &c) override
     {
+        if (legible_style_)
+        {
+            look::DrawLegibleLamp(c, LocalBounds(), light_.glow(), accent_, *legible_style_);
+            return;
+        }
         look::DrawLamp(c, LocalBounds(), light_.glow(), accent_, rim_);
     }
 
   private:
     /** The one constructor the public two share.
-        @param accent        the colour that lights the jewel
-        @param rim           the colour of its hairline
+        @param accent        the color that lights the jewel
+        @param rim           the color of its hairline
         @param threshold     the change in glow, 0 to 1, worth a repaint
         @param initial_glow  the glow shown before the first Step, 0 to 1
         @param filament      the filament, or empty for a lamp that shows what it is fed */
@@ -105,8 +119,9 @@ class LampView final : public view::View
         SetInterceptsMouse(false, false); // the header's, for the mouse: the lamp is paint, not a control
     }
 
-    gfx::Color      accent_; ///< the colour that lights the jewel
-    gfx::Color      rim_;    ///< the colour of its hairline
-    look::LampLight light_;  ///< the glow, through the filament if there is one
+    gfx::Color                            accent_;        ///< the color that lights the jewel
+    gfx::Color                            rim_;           ///< the color of its hairline
+    look::LampLight                       light_;         ///< the glow, through the filament if there is one
+    std::optional<look::LegibleLampStyle> legible_style_; ///< the opted-in style, or none for look::DrawLamp
 };
 } // namespace reckless::panel

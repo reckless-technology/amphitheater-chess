@@ -46,6 +46,41 @@ class WindowOfNoPlatform final : public reckless::window::ChildWindow
 };
 } // namespace
 
+TEST(GpuDrawing, ADefaultRequestAsksForNoCacheLimitAndNoIdlePurge)
+{
+    const DrawingRequest unasked;
+    EXPECT_EQ(unasked.gpu_cache_bytes, 0u);
+    EXPECT_EQ(unasked.gpu_cache_idle_seconds, 0.0);
+    EXPECT_EQ(reckless::window::GpuCacheOf(unasked), reckless::window::GpuCacheRequest{});
+    // A request made by position, as GpuDrawingRequest() does, carries the same zeros.
+    const DrawingRequest asked{Drawing::kGpu, SomeBackEnd()};
+    EXPECT_EQ(asked.gpu_cache_bytes, 0u);
+    EXPECT_EQ(asked.gpu_cache_idle_seconds, 0.0);
+    EXPECT_EQ(reckless::window::GpuCacheCleanupInterval(0.0).count(), 0) << "no idle time, no purge to pace";
+}
+
+TEST(GpuDrawing, TheCacheNumbersAreCarriedFromTheRequestAndPaceThePurge)
+{
+    DrawingRequest request{Drawing::kGpu, SomeBackEnd()};
+    request.gpu_cache_bytes                       = 128u * 1024u * 1024u;
+    request.gpu_cache_idle_seconds                = 30.0;
+    const reckless::window::GpuCacheRequest cache = reckless::window::GpuCacheOf(request);
+    EXPECT_EQ(cache.bytes, 128u * 1024u * 1024u);
+    EXPECT_EQ(cache.idle_seconds, 30.0);
+    EXPECT_NE(cache, reckless::window::GpuCacheRequest{});
+    // The purge looks once a second, and oftener where the idle time is short; never on every frame.
+    EXPECT_EQ(reckless::window::GpuCacheCleanupInterval(30.0).count(), 1000);
+    EXPECT_EQ(reckless::window::GpuCacheCleanupInterval(2.0).count(), 1000);
+    EXPECT_EQ(reckless::window::GpuCacheCleanupInterval(1.0).count(), 500);
+    EXPECT_EQ(reckless::window::GpuCacheCleanupInterval(0.3).count(), 150);
+    EXPECT_EQ(reckless::window::GpuCacheCleanupInterval(0.0001).count(), 1);
+    EXPECT_EQ(reckless::window::GpuCacheCleanupInterval(-5.0).count(), 0);
+    // The idle time handed to Skia in whole milliseconds, rounded up so nothing is let go early.
+    EXPECT_EQ(reckless::window::GpuCacheIdleTime(30.0).count(), 30000);
+    EXPECT_EQ(reckless::window::GpuCacheIdleTime(0.3).count(), 300);
+    EXPECT_EQ(reckless::window::GpuCacheIdleTime(0.0004).count(), 1);
+}
+
 TEST(GpuDrawing, ADefaultRequestAsksForTheCpuRasterAndIsAnsweredNotAsked)
 {
     const DrawingRequest unasked;
@@ -124,6 +159,21 @@ TEST(GpuDrawing, OnlyOffInTheEnvironmentTurnsTheGpuOff)
         EXPECT_FALSE(reckless::window::IsGpuDrawingForcedOff(std::optional<std::string>(other)))
             << "'" << other << "' is not off, as RECKLESS_UPDATE_CHECK reads only off";
     }
+}
+
+TEST(GpuDrawing, OnlySoftwareInTheEnvironmentNamesASoftwareGl)
+{
+    EXPECT_STREQ(reckless::window::kSoftwareGpuDrawingValue, "software");
+    EXPECT_TRUE(reckless::window::IsSoftwareGpuDrawingAllowed(std::optional<std::string>("software")));
+    EXPECT_FALSE(reckless::window::IsSoftwareGpuDrawingAllowed(std::nullopt)) << "unset: a software GL is refused";
+    for (const char *other : {"", "on", "off", "Software", "SOFTWARE", "software ", " software", "soft", "1", "true"})
+    {
+        EXPECT_FALSE(reckless::window::IsSoftwareGpuDrawingAllowed(std::optional<std::string>(other)))
+            << "'" << other << "' is not the name: the refusal stands";
+    }
+    // One word, so the two switches never both hold: `off` is not `software`, and `software` is not `off`.
+    EXPECT_FALSE(reckless::window::IsGpuDrawingForcedOff(std::optional<std::string>("software")));
+    EXPECT_FALSE(reckless::window::IsSoftwareGpuDrawingAllowed(std::optional<std::string>("off")));
 }
 
 TEST(GpuDrawing, AGlIsDrawnOnFromThreeAndWindowsOwnSoftwareGlIsNot)
@@ -233,6 +283,36 @@ TEST(GpuDrawing, ASoftwareGlIsNamedByItsRenderer)
     EXPECT_FALSE(IsSoftwareRenderer("AMD Radeon Pro 5500M OpenGL Engine"));
     EXPECT_FALSE(IsSoftwareRenderer(""));
     EXPECT_FALSE(IsSoftwareRenderer(nullptr));
+}
+
+TEST(GpuDrawing, EachNameOfASoftwareRendererIsFoundInAnyCapitalisation)
+{
+    // The decision that keeps a software GL from being started for a window, held directly: it needs no display, no GPU
+    // and no environment, so it runs on every machine and cannot skip. The window suite's case that proves the same
+    // refusal end to end skips where the EGL is not Mesa's (NVIDIA's ignores LIBGL_ALWAYS_SOFTWARE).
+    using reckless::window::IsSoftwareRenderer;
+    for (const char *name : {"llvmpipe", "softpipe", "swrast", "software rasterizer", "software renderer"})
+    {
+        EXPECT_TRUE(IsSoftwareRenderer(name)) << name;
+    }
+    for (const char *name : {"LLVMPIPE (LLVM 15.0.7, 256 bits)", "SoftPipe", "Mesa SwRast", "SOFTWARE RASTERIZER",
+                             "Apple Software Renderer", "Mesa Software Rasterizer"})
+    {
+        EXPECT_TRUE(IsSoftwareRenderer(name)) << name;
+    }
+    EXPECT_FALSE(IsSoftwareRenderer(nullptr));
+    EXPECT_FALSE(IsSoftwareRenderer(""));
+}
+
+TEST(GpuDrawing, TheRenderersOfRealGpusAreNotSoftware)
+{
+    using reckless::window::IsSoftwareRenderer;
+    // VMware's virtual GPU names LLVM in its renderer string but draws on the host's GPU: a bare "llvm" is deliberately
+    // not among the names, and that is what lets a virtual machine run the GPU suites at all.
+    EXPECT_FALSE(IsSoftwareRenderer("SVGA3D; build: RELEASE;  LLVM;"));
+    EXPECT_FALSE(IsSoftwareRenderer("llvm"));
+    EXPECT_FALSE(IsSoftwareRenderer("Mesa Intel(R) UHD Graphics 630 (CFL GT2)"));
+    EXPECT_FALSE(IsSoftwareRenderer("Quadro P2000/PCIe/SSE2"));
 }
 
 // ---- The back buffer taken before the frame (window/EarlyBackBuffer.h) -------------------------------------------

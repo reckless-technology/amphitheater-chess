@@ -65,7 +65,7 @@ class KnobStrip
         @return        the frame's side, in design pixels */
     static float SideFor(int width, int height) noexcept;
 
-    /** The frame nearest `angle` (radians clockwise from twelve), `side` design pixels across, centred in `area` less
+    /** The frame nearest `angle` (radians clockwise from twelve), `side` design pixels across, centered in `area` less
         4 px a side - the knob area a slider hands its look.
         @param c      the canvas drawn on
         @param area   the knob area, in the canvas's design pixels
@@ -107,7 +107,7 @@ class KnobStrip
 
 /**
     The company mark: the red roundel with the R knocked out in white, on transparency, drawn as it comes and never
-    recoloured - the one thing on a panel that is not in the plugin's palette. Drawn straight from its 512 px asset, a
+    recolored - the one thing on a panel that is not in the plugin's palette. Drawn straight from its 512 px asset, a
     header's 48 px mark is a tenth of it, and a software renderer's bilinear read steps the roundel's soft edge into a
     jagged rim; so the mark is shrunk by halving (ShrunkImage) to the physical pixels it is drawn at, and copied there
     on whole pixels.
@@ -142,7 +142,7 @@ class CompanyMark
         @return        the mark at that size; valid until the next call asks for another size */
     const gfx::Image &AtSize(int width, int height) const;
 
-    /** The mark fitted inside `cell` and centred (CentredFit), at the physical pixels it covers there, on whole ones
+    /** The mark fitted inside `cell` and centered (CentredFit), at the physical pixels it covers there, on whole ones
         (OnPhysicalPixels), so the draw is a copy.
         @param c     the canvas drawn on
         @param cell  the cell the mark is fitted in, in the canvas's design pixels */
@@ -154,32 +154,32 @@ class CompanyMark
     mutable std::optional<std::pair<std::pair<int, int>, gfx::Image>> at_size_; ///< the last size, and the mark at it
 };
 
-/** A rectangle's drop shadow, the one every legend plate stands on: the shadow's colour solid over `target` shrunk by
+/** A rectangle's drop shadow, the one every legend plate stands on: the shadow's color solid over `target` shrunk by
     half the radius and moved by `offset`, and round it, a radius and a half wide, eight pieces filled with one ramp -
     the four corners radial from the solid's corners, the four edges straight out from its sides - that keeps i^2 of
-    the colour's alpha a share 1 - i of the way out, for i from 0.05 to 0.95 in tenths.
+    the color's alpha a share 1 - i of the way out, for i from 0.05 to 0.95 in tenths.
     @param target  the rectangle the plate stands on, in the canvas's pixels
-    @param colour  the shadow's colour, solid under the plate
+    @param color  the shadow's color, solid under the plate
     @param radius  the blur radius, in pixels
     @param offset  where the shadow sits against the plate, in pixels */
-void FillDropShadow(gfx::Canvas &, gfx::RectI target, gfx::Color colour, int radius, gfx::PointI offset);
+void FillDropShadow(gfx::Canvas &, gfx::RectI target, gfx::Color color, int radius, gfx::PointI offset);
 
 /** A dark legend plate screwed to the panel, like the model plate on an amp head, `width` by `height` from the
     canvas's origin: a drop shadow, the plate (`pressed_plate` while pressed), an edge, a small arrow at the right for
-    the choice printed over it (kArrowInset, kArrowHalfWidth). The drawing is the series'; the four colours are the
+    the choice printed over it (kArrowInset, kArrowHalfWidth). The drawing is the series'; the four colors are the
     caller's - DrawSwitchPlate's are the palette's.
     @param width           the plate's width, in design pixels
     @param height          the plate's height, in design pixels
     @param is_button_down  true while the plate is pressed
-    @param plate           the plate's colour
-    @param pressed_plate   the plate's colour while pressed
-    @param edge            the edge's colour
-    @param arrow           the arrow's colour */
+    @param plate           the plate's color
+    @param pressed_plate   the plate's color while pressed
+    @param edge            the edge's color
+    @param arrow           the arrow's color */
 void DrawLegendPlate(gfx::Canvas &, int width, int height, bool is_button_down, gfx::Color plate,
                      gfx::Color pressed_plate, gfx::Color edge, gfx::Color arrow);
 
-/** Every switched setting in the series is a legend plate in its palette's colours: the plate, darker while pressed,
-    its edge, the arrow in the ink. One drawing, a colouring per plugin: the same drop-downs across the suite, a
+/** Every switched setting in the series is a legend plate in its palette's colors: the plate, darker while pressed,
+    its edge, the arrow in the ink. One drawing, a coloring per plugin: the same drop-downs across the suite, a
     two-way setting included - a toggle reads as a lever, a three-way choice never does.
     @param width           the plate's width, in design pixels
     @param height          the plate's height, in design pixels
@@ -197,29 +197,29 @@ void DrawButtonPlate(gfx::Canvas &, const Palette &, gfx::RectI bounds, bool on,
                      bool is_button_down);
 
 /** A menu's arrow on a button plate - a plate that opens a menu, the PRESETS plate among them - the legend plate's
-    own arrow (DrawLegendPlate), so every plate that opens a menu reads as one: its centre kArrowInset in from the
-    right of `bounds` less a pixel, kArrowHalfWidth to either side, on the plate's centre line.
+    own arrow (DrawLegendPlate), so every plate that opens a menu reads as one: its center kArrowInset in from the
+    right of `bounds` less a pixel, kArrowHalfWidth to either side, on the plate's center line.
     @param bounds  the button's bounds, in the canvas's design pixels
-    @param arrow   the arrow's colour */
+    @param arrow   the arrow's color */
 void DrawPlateArrow(gfx::Canvas &, gfx::RectI bounds, gfx::Color arrow);
 
-/** A toggle's lamp on a button plate - the Cab's CABINET MAKER, the EQ's analyser, the board's AUTO MUTE: an
-    indicator's lens (DrawLedCell's dark glass in its chrome rim) kPlateLampDiameter across, its centre kArrowInset in
-    from the left of `bounds` less a pixel and on the plate's centre line; lit, the lens amber with its glow on the
+/** A toggle's lamp on a button plate - the Cab's CABINET MAKER, the EQ's analyzer, the board's AUTO MUTE: an
+    indicator's lens (DrawLedCell's dark glass in its chrome rim) kPlateLampDiameter across, its center kArrowInset in
+    from the left of `bounds` less a pixel and on the plate's center line; lit, the lens amber with its glow on the
     plate round it, so a toggle that is on is seen to be on across the panel and not by its edge alone.
     @param bounds  the button's bounds, in the canvas's design pixels
     @param lit     true while the toggle is on */
 void DrawPlateLamp(gfx::Canvas &, gfx::RectI bounds, bool lit);
 
 /** A settings gear, the one icon the series draws: eight square-shouldered teeth round a ring with a bore at its
-    centre, the bore wound against the teeth so the non-zero rule leaves it open and the plate under it shows, filled
-    in `colour` and centred in `area` at the size of its shorter side.
+    center, the bore wound against the teeth so the non-zero rule leaves it open and the plate under it shows, filled
+    in `color` and centered in `area` at the size of its shorter side.
     @param area    the square the gear fills, in the canvas's design pixels
-    @param colour  the gear's colour */
-void DrawGear(gfx::Canvas &, gfx::RectF area, gfx::Color colour);
+    @param color  the gear's color */
+void DrawGear(gfx::Canvas &, gfx::RectF area, gfx::Color color);
 
 /** A header's title in one placement for the series: the title in the series' title font (kTitleFontSize bold) on
-    one row, centred on the header's height and flush with the left of `header_content`, in `ink`. The title is the
+    one row, centered on the header's height and flush with the left of `header_content`, in `ink`. The title is the
     plugin's name and nothing else - there is no subtitle under it: the panel says what the plugin is.
 
     `version` is the suite's version stamp ("v0.1.3"), printed on the title's row just to the right of the title,
@@ -227,13 +227,24 @@ void DrawGear(gfx::Canvas &, gfx::RectF area, gfx::Color colour);
     and part of the header on every plugin, where no plate can cover it. Empty draws no stamp.
     @param title           the plugin's name
     @param header_content  the header's content area, in design pixels
-    @param ink             the title's colour
+    @param ink             the title's color
     @param version         the version stamp, empty for none
     @param badge           a word after the stamp in `badge_colour`, bold - DEMO on an unlicensed plugin; empty for
                            none, and nothing else on the header moves for it
-    @param badge_colour    the badge's colour: the panel's ink, at full strength where the stamp is faint */
+    @param badge_colour    the badge's color: the panel's ink, at full strength where the stamp is faint */
 void DrawTitle(gfx::Canvas &, std::string_view title, gfx::RectI header_content, gfx::Color ink,
                std::string_view version = {}, std::string_view badge = {}, gfx::Color badge_colour = {});
+
+/** The x just past the last mark DrawTitle draws for these strings - the title, the version stamp and the badge -
+    measured with the canvas that draws them: what a view that shares the header's row stops short of, so a header too
+    full for it gets less of it and nothing moves.
+    @param title           the plugin's name
+    @param header_content  the header's content area DrawTitle is given, in design pixels
+    @param version         the version stamp, empty for none
+    @param badge           the badge after the stamp, empty for none
+    @return                the x past the text, in design pixels (the content's left when there is no title) */
+int TitleRight(gfx::Canvas &, std::string_view title, gfx::RectI header_content, std::string_view version = {},
+               std::string_view badge = {});
 
 /** The series' header in one call, for `header` - the window's top kHeaderHeight rows: `mark` at x = kHeaderInset,
     clear of the corner screw baked into the face plate, in a kLogoWidth cell inset kLogoInset from the header's top
@@ -247,11 +258,11 @@ void DrawTitle(gfx::Canvas &, std::string_view title, gfx::RectI header_content,
     @param header         the header's bounds, the window's top kHeaderHeight rows, in design pixels
     @param title          the plugin's name
     @param version        the version stamp, empty for none
-    @param ink            the title's colour, the palette's
-    @param rule           the rule's colour
+    @param ink            the title's color, the palette's
+    @param rule           the rule's color
     @param right_reserve  the width left clear at the header's right end, in design pixels
     @param badge          a word after the version stamp (DrawTitle); empty for none
-    @param badge_colour   the badge's colour */
+    @param badge_colour   the badge's color */
 void DrawHeader(gfx::Canvas &, const CompanyMark &mark, gfx::RectI header, std::string_view title,
                 std::string_view version, gfx::Color ink, gfx::Color rule, int right_reserve = 0,
                 std::string_view badge = {}, gfx::Color badge_colour = {});
@@ -269,9 +280,39 @@ gfx::RectI LampStrip(gfx::RectI header) noexcept;
     a hairline `rim`.
     @param header  the header's bounds, in design pixels
     @param glow    the lamp's brightness, 0 to 1, clamped
-    @param accent  the jewel's colour
-    @param rim     the hairline's colour */
+    @param accent  the jewel's color
+    @param rim     the hairline's color */
 void DrawLamp(gfx::Canvas &, gfx::RectI header, double glow, gfx::Color accent, gfx::Color rim);
+
+/** What a legible lamp (DrawLegibleLamp, DrawLegibleLedCell) takes from its product: the numbers are the product's, the
+    toolkit has no default for any of them. */
+struct LegibleLampStyle
+{
+    double     unlit_value; ///< the HSV value, 0 to 1, of the unlit fill: the accent's hue and saturation, nearly black
+    gfx::Color rim_light;   ///< the outer, light stroke, so a dark panel reads it
+    gfx::Color rim_dark;    ///< the inner, dark stroke abutting it, so a light panel reads it
+    float      rim_width;   ///< each stroke's width in the canvas's current units: 1 for a whole pixel, more for a
+                            ///< lamp drawn under a scale-down transform
+    std::optional<gfx::Color> lit_center; ///< a bright center that fades in with the glow, or none
+};
+
+/** A color at an HSV value, its hue and saturation kept (every channel scaled so the largest is `value`; black has
+    no hue and stays a gray of that value). Opaque, whatever the alpha of `color`.
+    @param color  the color whose hue and saturation are kept
+    @param value  the new HSV value, 0 to 1, clamped
+    @return       the color at that value */
+gfx::Color WithHsvValue(gfx::Color color, double value) noexcept;
+
+/** The header lamp drawn to read by brightness alone, for a product that opts in: the same jewel, strip and halo as
+    DrawLamp, but the lit fill is `accent`'s hue and saturation at HSV value 1, the unlit fill the same hue at
+    `style.unlit_value`, opaque (not alpha over the panel), the glow blending between them; the rim is two strokes, a
+    light stroke outside a dark one, so it reads on a light panel and on a dark one; and, if the style has one, a
+    bright center fades in with the glow. DrawLamp is unchanged for everyone else.
+    @param header  the header's bounds, in design pixels
+    @param glow    the lamp's brightness, 0 to 1, clamped
+    @param accent  the lamp's hue and saturation
+    @param style   the product's unlit value, rim pair and center */
+void DrawLegibleLamp(gfx::Canvas &, gfx::RectI header, double glow, gfx::Color accent, const LegibleLampStyle &style);
 
 /** The indicators' floor in a header cell, `tube_height` under a 3 px gap at the cell's top: a tube stands on it and
     a lens sits on it, and every caption row starts kIndicatorCaptionGap under it - one line of captions across a
@@ -282,18 +323,55 @@ void DrawLamp(gfx::Canvas &, gfx::RectI header, double glow, gfx::Color accent, 
 float IndicatorFloor(gfx::RectI cell, int tube_height = kTubeHeight) noexcept;
 
 /** An LED in its header cell (the Amp's gate's, the NAM's): a kLensSize lens with a shaded highlight, its halo
-    growing with `glow` (0 to 1, clamped) and its colour fading from the dark glass to `lit` as it does, sitting on
+    growing with `glow` (0 to 1, clamped) and its color fading from the dark glass to `lit` as it does, sitting on
     the indicators' floor (IndicatorFloor: where a tube in the next cell stands), and `caption` under the floor in the
     series' fine print - the row a tube's caption takes, so LEDs and tubes in one header caption on one line. `cell` is
     one kLedCell wide; a plugin lays its cells out left of its lamp strip or, with no lamp, kHeaderInset clear of the
     corner screw.
     @param cell         the LED's cell, one kLedCell wide, in design pixels
     @param caption      the caption under the floor
-    @param lit          the colour the lens fades to as it lights
+    @param lit          the color the lens fades to as it lights
     @param glow         the LED's brightness, 0 to 1, clamped
-    @param tube_height  the height of the tubes in the neighbouring cells, in design pixels, for the floor */
+    @param tube_height  the height of the tubes in the neighboring cells, in design pixels, for the floor */
 void DrawLedCell(gfx::Canvas &, gfx::RectI cell, std::string_view caption, gfx::Color lit, double glow,
                  int tube_height = kTubeHeight);
+
+/** DrawLedCell for a product that opts in to the legible style (DrawLegibleLamp): the same lens, halo and caption, but
+    a flat opaque fill from `lit`'s hue at `style.unlit_value` to the same hue at value 1 as `glow` rises, the
+   two-stroke rim, and the style's bright center if it has one.
+    @param cell         the LED's cell, one kLedCell wide, in design pixels
+    @param caption      the caption under the floor
+    @param lit          the lens's hue and saturation
+    @param glow         the LED's brightness, 0 to 1, clamped
+    @param style        the product's unlit value, rim pair and center
+    @param tube_height  the height of the tubes in the neighboring cells, in design pixels, for the floor */
+void DrawLegibleLedCell(gfx::Canvas &, gfx::RectI cell, std::string_view caption, gfx::Color lit, double glow,
+                        const LegibleLampStyle &style, int tube_height = kTubeHeight);
+
+/** What a shaded legible lens (DrawShadedLedCell) takes from its product: no default for any of them. */
+struct ShadedLensStyle
+{
+    gfx::Color unlit_glass; ///< the glass unlit, opaque; the lit color is the lens's own
+    float      highlight; ///< how much brighter the gradient's upper left is than the glass (Color::Brighter's amount)
+    float      shade;     ///< how much darker its lower right is (Color::Darker's amount)
+    gfx::Color rim;       ///< the chrome rim's color, on the lens's edge
+    float      rim_width; ///< the chrome rim's width, in the canvas's units
+    gfx::Color outline;   ///< a thin stroke just outside the rim, so the rim reads on a light and a dark panel
+    float      outline_width; ///< its width, in the canvas's units, 0 for none
+};
+
+/** DrawLedCell with its shaded glass, its gradient, its halo and its chrome rim, for a product that opts in to
+    legibility: the glass blends from `style.unlit_glass` to `lit` as the glow rises (as DrawLedCell's does from its
+   dark glass), the gradient's two ends are `style.highlight` brighter and `style.shade` darker than the blend, and the
+   rim and an outline outside it are the style's. DrawLedCell is unchanged for everyone else.
+    @param cell         the LED's cell, one kLedCell wide, in design pixels
+    @param caption      the caption under the floor
+    @param lit          the color the glass fades to as it lights
+    @param glow         the LED's brightness, 0 to 1, clamped
+    @param style        the product's glass, gradient and rim
+    @param tube_height  the height of the tubes in the neighboring cells, in design pixels, for the floor */
+void DrawShadedLedCell(gfx::Canvas &, gfx::RectI cell, std::string_view caption, gfx::Color lit, double glow,
+                       const ShadedLensStyle &style, int tube_height = kTubeHeight);
 
 /** A clip indicator drawn as its tube in a cell - a gain stage's a 12AX7, a power stage's an EL34 (TubeGlyph) -
     glowing as the stage is driven hard, with clear glass the glow shines through: the tube standing on the floor
@@ -310,14 +388,14 @@ void DrawLedCell(gfx::Canvas &, gfx::RectI cell, std::string_view caption, gfx::
     @param cell         the indicator's cell, in design pixels
     @param caption      the caption under the floor
     @param tube         which tube is drawn
-    @param lit          the colour of the halo and the heater's glow
+    @param lit          the color of the halo and the heater's glow
     @param glow         the stage's drive, 0 to 1, clamped
     @param tube_height  the EL34's height, in design pixels */
 void DrawTubeCell(gfx::Canvas &, gfx::RectI cell, std::string_view caption, TubeGlyph::Kind tube, gfx::Color lit,
                   double glow, int tube_height = kTubeHeight);
 
 /** An indicator's caption - "GATE", "PRE", "CLIP" - in the series' fine print (kFinePrintFontSize, the cream at
-    45 %), centred on a kIndicatorCaptionHeight row of `cell` from `top`: under the indicators' floor or a jewel.
+    45 %), centered on a kIndicatorCaptionHeight row of `cell` from `top`: under the indicators' floor or a jewel.
     Every indicator in the series captions itself with this, so the rows read alike.
     @param cell  the indicator's cell, in design pixels
     @param top   the caption row's top, in design pixels

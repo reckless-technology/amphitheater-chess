@@ -97,7 +97,7 @@ class RecordingCanvas final : public Canvas
 
     void SetColor(Color c) override
     {
-        colour_ = c;
+        color_ = c;
     }
 
     void SetGradient(const reckless::gfx::Gradient &) override
@@ -150,12 +150,12 @@ class RecordingCanvas final : public Canvas
     {
     }
 
-    /** The outlines drawn, by the colour in force when each was drawn: what the focus mark is read from. */
-    std::vector<Color> outline_colours;
+    /** The outlines drawn, by the color in force when each was drawn: what the focus mark is read from. */
+    std::vector<Color> outline_colors;
 
     void DrawRoundedRect(RectF, float, float) override
     {
-        outline_colours.push_back(colour_);
+        outline_colors.push_back(color_);
     }
 
     void FillEllipse(RectF) override
@@ -192,7 +192,7 @@ class RecordingCanvas final : public Canvas
 
     void DrawFittedText(std::string_view text, RectI area, reckless::gfx::Justify, int lines, float) override
     {
-        texts.push_back({std::string(text), area, lines, colour_});
+        texts.push_back({std::string(text), area, lines, color_});
     }
 
     float TextWidth(const reckless::gfx::Font &, std::string_view text) const override
@@ -240,7 +240,7 @@ class RecordingCanvas final : public Canvas
     State               state_;
     std::vector<State>  stack_;
     reckless::gfx::Font font_;
-    Color               colour_;
+    Color               color_;
 };
 
 /** A view that fills itself and logs what reaches it. */
@@ -849,7 +849,7 @@ TEST(View, AHostWithNoFolderDialogAnswersNoneAndOneWithASingleDialogAnswersItsOn
     EXPECT_EQ(host.asked, (std::vector<std::string>{"Open", "Several", "Several"})) << "the folder asked nothing";
     EXPECT_EQ(heard, (std::vector<std::vector<std::string>>{{"/a/b.wav"}, {"/a/b.wav"}, {}, {}}));
 
-    // A view in no host's tree is cancelled at once, whichever dialog it asks for.
+    // A view in no host's tree is canceled at once, whichever dialog it asks for.
     view::View lone;
     int        cancels = 0;
     lone.ChooseFiles(request, [&cancels](const std::vector<std::string> &paths) { cancels += paths.empty() ? 1 : 0; });
@@ -1221,6 +1221,16 @@ view::MenuItem Submenu(std::string text, std::vector<view::MenuItem> items)
     return item;
 }
 
+/** A note that would be chosen if it were taken for an item: enabled, with an id, so only is_note keeps it quiet. */
+view::MenuItem Note(std::string text)
+{
+    view::MenuItem item;
+    item.text    = std::move(text);
+    item.id      = 7;
+    item.is_note = true;
+    return item;
+}
+
 std::vector<view::MenuItem> ThreeItems()
 {
     return {Item("Rational", 1), Item("Triode", 2, true, true), Rule(), Item("Off", 3, false)};
@@ -1272,6 +1282,49 @@ TEST(Menu, ADisabledItemOrARuleIsNotChosen)
     Drain(s.queue);
     EXPECT_TRUE(s.chosen.empty());
     EXPECT_NE(s.session, nullptr);
+}
+
+TEST(Menu, ARowListedInOrderByAConsumerStillMeansWhatItDid)
+{
+    // A consumer lists a row's members positionally; a member added later goes after `tooltip`, so this keeps meaning
+    // what it did and is not a note.
+    const view::MenuItem item{"Rename...", 3, true, false, false, {}, {}, "Give it a new name."};
+    EXPECT_EQ(item.tooltip, "Give it a new name.");
+    EXPECT_EQ(item.id, 3);
+    EXPECT_FALSE(item.is_note);
+}
+
+TEST(Menu, ANoteKeepsATextRowsHeightAndIsNeitherLitNorChosenByThePointer)
+{
+    MenuScene s;
+    s.Open({Item("Rational", 1), Note("Drawn by the CPU"), Item("Triode", 2)});
+    const view::MenuStyle style;
+    EXPECT_EQ(s.session->menu().height(), 3 * style.row_height + 2 * style.border_width) << "a note is a text row";
+    view::MouseRouter &menu = s.opened[0]->router;
+    const RectI        row  = s.session->menu().RowBounds(1);
+    const PointF       at{static_cast<float>(row.x() + 5), static_cast<float>(row.y() + row.height() / 2)};
+    menu.Move({at.x, static_cast<float>(s.session->menu().RowBounds(0).y() + 5)}, {});
+    ASSERT_EQ(s.session->menu().hovered_row(), 0);
+    menu.Move(at, {});
+    EXPECT_EQ(s.session->menu().hovered_row(), -1) << "the pointer on a note lights nothing";
+    menu.Down(at, 1, false, {});
+    menu.Up(at, {});
+    Drain(s.queue);
+    EXPECT_TRUE(s.chosen.empty()) << "a press and release on a note chooses nothing, though it has an id";
+    EXPECT_NE(s.session, nullptr) << "and the menu stays open";
+}
+
+TEST(Menu, ANoteAboveASubmenuClosesTheOneBeforeIt)
+{
+    MenuScene s;
+    s.Open({Submenu("Presets", {Item("Warm", 11)}), Note("Information")});
+    const RectI first = s.session->menu().RowBounds(0);
+    s.opened[0]->router.Move({static_cast<float>(first.x() + 5), static_cast<float>(first.y() + 5)}, {});
+    ASSERT_EQ(s.opened.size(), 2u);
+    const RectI note = s.session->menu().RowBounds(1);
+    s.opened[0]->router.Move({static_cast<float>(note.x() + 5), static_cast<float>(note.y() + 5)}, {});
+    EXPECT_EQ(s.session->menu().hovered_row(), -1);
+    EXPECT_EQ(s.opened.size(), 1u) << "moving onto a note leaves the row before it, as a rule does";
 }
 
 TEST(Menu, APressOutsideDismissesItWithNoChoice)
@@ -1695,7 +1748,7 @@ TEST(TextField, EscapeCancelsAndLosingTheKeyboardCommits)
     EXPECT_EQ(cancels, 1);
     EXPECT_EQ(field.text(), "9") << "the owner, not the field, decides what a cancel restores";
     s.router.Focus(nullptr);
-    EXPECT_TRUE(committed.empty()) << "a cancelled edit commits nothing on the way out";
+    EXPECT_TRUE(committed.empty()) << "a canceled edit commits nothing on the way out";
 
     field.GrabKeyboardFocus();
     s.router.Key({view::Key::kCharacter, U'5', {}});
@@ -2098,7 +2151,7 @@ struct KnobScene
 TEST(Knob, ItsDialAndBoxFallWhereTheJuceSlidersDo)
 {
     KnobScene k;
-    EXPECT_EQ(k.knob.BoxBounds(), (RectI{29, 105, 62, 17})) << "centred at the foot, the series' box";
+    EXPECT_EQ(k.knob.BoxBounds(), (RectI{29, 105, 62, 17})) << "centered at the foot, the series' box";
     EXPECT_EQ(k.knob.DialArea(), (RectI{0, 0, 120, 105}));
     EXPECT_EQ(k.knob.value_box().bounds(), k.knob.BoxBounds());
     EXPECT_EQ(k.knob.value_box().text(), "50 %") << "the parameter's text with the suffix";
@@ -2746,7 +2799,7 @@ TEST(LocalControl, ARefreshWithinARoundingLeavesTheValueWhereItIs)
     EXPECT_EQ(moves.size(), 1u) << "and neither refresh tells anyone";
 }
 
-TEST(LocalControl, AGeometricDialHasTheGeometricMeanAtItsCentre)
+TEST(LocalControl, AGeometricDialHasTheGeometricMeanAtItsCenter)
 {
     std::vector<double> moves;
     auto                size = view::LocalControl::Geometric(
@@ -3080,7 +3133,7 @@ TEST(FocusScope, TheButtonWithTheKeyboardShowsAMarkAndOthersDoNot)
     const auto marks = [&](view::Button &button) {
         RecordingCanvas canvas;
         button.Paint(canvas);
-        return canvas.outline_colours.size();
+        return canvas.outline_colors.size();
     };
     EXPECT_EQ(marks(s.first), 0u);
     s.Tab(); // the field

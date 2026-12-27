@@ -3,11 +3,11 @@
 What the company's products share, written against no one product: JSON, text and the user's files,
 the drawing layer and the series' look on it, the views a panel is made of and the series' panel on them, the child
 window a panel is shown in on Skia, an app's platform layer, the audio device layer, the controllers a program reads
-beside the keyboard, the network, the update check and the licence - with the artwork they draw, the suites that hold them and the CMake helpers a product builds its binaries
+beside the keyboard, the network, the update check and the license - with the artwork they draw, the suites that hold them and the CMake helpers a product builds its binaries
 with. C++20, every directory an include directory of its own and every header included by
 its bare name (`#include "View.h"`). Free software under the GNU General Public License, version 3 only,
-copyright Jonny Reckless, published as Reckless Technology: the copyright and what the licence does not cover in
-[COPYRIGHT](COPYRIGHT), the licence itself in [LICENSE](LICENSE), and what of this is another's and under what terms
+copyright Jonny Reckless, published as Reckless Technology: the copyright and what the license does not cover in
+[COPYRIGHT](COPYRIGHT), the license itself in [LICENSE](LICENSE), and what of this is another's and under what terms
 in [NOTICE](NOTICE).
 
 The toolkit depends on nothing of any product: nothing here may include, link or name a path of a product. It was
@@ -53,7 +53,7 @@ public one is cloned over https with no key at all (`tools/check-consumers.sh` c
 
 ## The rules
 
-- **A shared class never changes behaviour once a product has shipped with it.** It is in that product's sound, its
+- **A shared class never changes behavior once a product has shipped with it.** It is in that product's sound, its
   files or its look. Add a parameter, a template argument or a new class instead.
 - **Tuning numbers come from the products.** A number a shared class needs comes in from the product that uses it - a
   template argument, a small design struct of `static constexpr` members the product defines, or a function argument -
@@ -85,12 +85,12 @@ ctest --test-dir build/release -LE "^window$" -E "^audio_devices$"
 ```
 
 `tools/setup-dev.ps1` (Windows) and `tools/setup-dev.sh` (Linux, macOS) install what that needs - the compiler, CMake,
-Ninja, clang-format 22.1.8 and gcovr - and set the git hooks (`core.hooksPath .githooks`); VS Code's "setup
+Ninja, clang-format 23.1.5 and gcovr - and set the git hooks (`core.hooksPath .githooks`); VS Code's "setup
 environment" task runs them. `tools/coverage-windows.ps1` measures coverage natively on Windows, as CI's coverage job
 does on Linux. Configured on its own it sets C++20, the static MSVC runtime and the macOS floor (13.3).
 
 CI (`.github/workflows/build.yml`, on GitHub's hosted images, each pinned - this repository is public, and the
-organisation's self-hosted pool does not serve a public repository) builds and tests it top-level on Linux, Windows and
+organization's self-hosted pool does not serve a public repository) builds and tests it top-level on Linux, Windows and
 macOS (universal, every binary held to both slices and to the floor), again with nothing windowed and no audio device
 layer, measures coverage of the parts the toolkit's own suites test, and checks the formatting, the documents and the
 source documentation (`doxygen Doxyfile`, every class, function and member documented, no warning). Its last job, `CI`,
@@ -101,6 +101,7 @@ is the check `main` requires.
 | Option | Default | What it does |
 |---|---|---|
 | `RECKLESS_TOOLKIT_BUILD_TESTS` | ON | The toolkit's suites, and GoogleTest, which a product's suites use too. |
+| `RECKLESS_TOOLKIT_WARNINGS_AS_ERRORS` | ON on its own, OFF in a product | Every warning in the toolkit's own targets (`reckless_warnings`) is an error: `-Werror`, `/WX`. Off as a subtree, so a product's newer compiler cannot break its build; the toolkit's CI builds with it on. |
 | `RECKLESS_TOOLKIT_GUI` | ON | The windowed parts: Skia (fetched), `reckless_gfx_skia`, the child window and the app platform. Off, nothing of Skia is fetched. |
 | `RECKLESS_BUILD_AUDIO` | ON | The audio device layer - the toolkit's own back ends on each platform's API - and its suites. |
 | `RECKLESS_BUILD_INPUT` | ON on its own, OFF in a product | The controller layer's back ends - evdev, XInput and HID, IOKit's HID manager - and their suite; its headers and their suite are built either way ([docs/input/gamepads.md](docs/input/gamepads.md)). |
@@ -118,7 +119,7 @@ independent with their symbols hidden, as a plug-in module's code is.
 - `reckless_common_gfx`, `reckless_common_look`, `reckless_common_view`, `reckless_common_panel`.
 - `reckless_common_net`, `reckless_update` - the update check, a product's description and factory, and its Updates menu ([docs/update/update-check.md](docs/update/update-check.md)).
 - `reckless_demo_mode`, `reckless_monocypher`, `reckless_common_licence`.
-- `reckless_window_headers` - the window's headers with no Skia (the shell, the licence's card); `reckless_app_headers` - the app platform's seam (`app/AppPlatform.h`) on them, with no platform compiled, for a suite's platform of its own.
+- `reckless_window_headers` - the window's headers with no Skia (the shell, the license's card); `reckless_app_headers` - the app platform's seam (`app/AppPlatform.h`) on them, with no platform compiled, for a suite's platform of its own.
 - `reckless_app_shell` - a desktop app's shell on that seam, with no platform and no renderer: its window and loop (`app/AppRun.h`), its root (`app/AppRoot.h`), the window's sizes from a View menu (`app/AppWindowSizes.h`), its full screen, opt-in, and the menu item for it (`app/AppFullScreen.h`), its theme and fonts (`app/AppTheme.h`), its widgets (`app/AppWidgets.h`) and its update check (`app/AppUpdates.h`) - [docs/app/app-shell.md](docs/app/app-shell.md).
 - `reckless_common_input` - the controller layer's headers: the interface (`input/Gamepads.h`) and what turns a platform's readings into its edges, none of it on a platform's headers; with `RECKLESS_BUILD_INPUT`, `reckless_input_devices` - the back end this platform has and `MakeGamepads` ([docs/input/gamepads.md](docs/input/gamepads.md)).
 - `reckless_common_audio`; `reckless_audio_realtime` - a thread an app paces with no device behind it given the standing a real stream's callback thread has (`JoinPacedAudioThread`, `RealtimeThreadScope`'s `PacedStream` constructor); with the audio layer, `reckless_audio_devices` (which links it), on Windows with the ASIO SDK `reckless_asio_host`, and on Linux with JACK's headers `reckless_jack_loader`.
@@ -154,7 +155,7 @@ thread through, the menu bar and its shortcuts, the suites' own platform, and an
 build's platform, which on Linux needs a display and on macOS takes the focus; the clipboard's round trips use the
 system's clipboard only in CI or where `RECKLESS_TEST_CLIPBOARD=1` asks). The environment steers them:
 `RECKLESS_AUDIO_REQUIRE` (a comma-separated list of APIs whose missing test device fails rather than skips),
-`RECKLESS_REQUIRE_WINDOW` (a window suite that finds no window fails rather than skips), `RECKLESS_NET_LIVE` (the
+`RECKLESS_REQUIRE_WINDOW` (a window suite that finds no window fails rather than skips), `RECKLESS_REQUIRE_GPU` (a GPU case that finds none fails rather than skips), `RECKLESS_GPU_DRAWING` (`off` draws every window on the CPU raster; `software` lets one draw on a software GL where there is no GPU, which is otherwise refused - [docs/window/gpu-drawing.md](docs/window/gpu-drawing.md)), `RECKLESS_NET_LIVE` (the
 network's suite reaches the internet) and `RECKLESS_RUN_MEASUREMENTS` (a long measurement runs under a sanitizer too).
 
 ## Release signing
@@ -171,26 +172,43 @@ Every product's release signs with the same three files, run from where the prod
 The toolkit holds no secret. Each product keeps its own copies of the secrets in its own repository and hands them to
 these scripts through the environment of its release job; the scripts never print them.
 
+## CI scripts
+
+Two scripts a product's own workflow calls from where it holds the toolkit, so there is one copy of each:
+
+```sh
+jobs=$(external/reckless-toolkit/tools/ci/build-width.sh 1536)      # compile jobs, at 1536 MiB of memory each
+memory_kib=$(external/reckless-toolkit/tools/ci/build-width.sh --memory-kib)
+external/reckless-toolkit/tools/ci/with-display.sh ctest --test-dir build -L window
+```
+
+- `tools/ci/build-width.sh` (Linux, macOS) sizes a build by the memory the job may use - `MemTotal`, or less where the
+  job's cgroup v2 group or one above it sets `memory.high` or `memory.max` - and never exceeds the cores or falls below
+  one. With `--memory-kib` it prints that memory alone, for a workflow with its own arithmetic.
+- `tools/ci/with-display.sh` (Linux) runs a command on an `xvfb-run` display of its own, 1600x1200x24
+  (`RECKLESS_DISPLAY_SCREEN` names another) with `-noreset`, with `DISPLAY` and `WAYLAND_DISPLAY` unset, and returns the
+  command's exit status.
+
 ## Layout
 
 | Directory | What it is |
 |---|---|
-| `core/` | JSON (`Json.h`, `JsonFile.h`: files written whole and durably - temporary, flush, rename, flush the folder), the environment read safely (`ProcessEnvironment.h`), UTF-8, numbers to and from text in any locale (`DecimalText.h`, `ParameterText.h`), the user's preset files and folders (`PresetFiles.h`), the interface's preferences, audio files read and a WAV written (`AudioFiles.h`), the denormal flush, a meter held between threads, the queue any thread posts calls to a UI thread through (`PostQueue.h`), and the machine's processors - cores, SMT siblings, performance and efficiency classes - with pinning the calling thread to one (`CpuTopology.h`, linked as `reckless_core_cpu`; [docs/core/cpu-topology.md](docs/core/cpu-topology.md)). |
-| `gfx/` | The drawing layer: geometry, colour, paths, text in two families (the series' serif and a monospaced face), the `Canvas` every panel draws on, the meters' SVG artwork (`SvgArt.h`) and a drawing's SVG by the specification's rules (`SvgImage.h`); `gfx/skia/` the canvas on Skia. |
+| `core/` | JSON (`Json.h`, `JsonFile.h`: files written whole - a temporary, renamed over the file), the environment read safely (`ProcessEnvironment.h`), UTF-8, numbers to and from text in any locale (`DecimalText.h`, `ParameterText.h`), the user's preset files and folders (`PresetFiles.h`), the interface's preferences, audio files read and a WAV written (`AudioFiles.h`), the denormal flush, a meter held between threads, the queue any thread posts calls to a UI thread through (`PostQueue.h`), and the machine's processors - cores, SMT siblings, performance and efficiency classes - with pinning the calling thread to one (`CpuTopology.h`, linked as `reckless_core_cpu`; [docs/core/cpu-topology.md](docs/core/cpu-topology.md)). |
+| `gfx/` | The drawing layer: geometry, color, paths, text in two families (the series' serif and a monospaced face), the `Canvas` every panel draws on, the meters' SVG artwork (`SvgArt.h`) and a drawing's SVG by the specification's rules (`SvgImage.h`); `gfx/skia/` the canvas on Skia. |
 | `look/` | The series' look on a canvas: metrics, palettes, the knobs - the chicken head every plugin wears unless its chrome names another, and the Polysynth's pointer - plates, the header, lamps, tubes, meters' scales, the oscilloscope and the tone stack's schematic. |
 | `view/` | The views: the view tree, its painting and mouse, knobs, plates, buttons, menus, dialogs, text fields, a scrolled list of many rows (`ListView.h`), many lines of text to read or edit (`TextView.h`), the zoom, scroll bars, tooltips and the panel. |
-| `panel/` | The series' panel on the views (`SeriesPanel.h`) and its screens and meters, and the series' look for the views that show many lines (`ListStyles.h`). |
-| `window/` | The child window a panel is shown in (an NSView, an HWND, an X11 window) and the shell round a panel (`ShellView.h`), with the licence's card; the raw keys an owner may ask the window for beside the views' own key path - a key let go, auto-repeat told apart from a tap, the physical key (`RawKey.h`, `ChildWindow::SetRawKeyCallback`) - [docs/window/raw-keys.md](docs/window/raw-keys.md); and how the frame callback is paced, on the platform's own timer or, where a product asks for it, on an integer subdivision of the display's actual refresh rate (`FramePacing.h`, `ChildWindow::SetFramePacing`) - [docs/window/frame-pacing.md](docs/window/frame-pacing.md); and opening an installed file in the system's handler (`window::OpenLocalFile`, `LocalFileOpening.h`: a path, never a URL, refused unless it is an existing regular file - and only ever a path the product built), beside `OpenInBrowser`'s web pages; and what it draws with, the CPU raster it always has or, where a product asks for it and links its back end, the GPU (`GpuDrawing.h`, `ChildWindow::SetDrawing`) - [docs/window/gpu-drawing.md](docs/window/gpu-drawing.md). |
+| `panel/` | The series' panel on the views (`SeriesPanel.h`) and its screens and meters (the level bargraph, vertical and the Standalone header's horizontal one), and the series' look for the views that show many lines (`ListStyles.h`). |
+| `window/` | The child window a panel is shown in (an NSView, an HWND, an X11 window) and the shell round a panel (`ShellView.h`), with the license's card; the raw keys an owner may ask the window for beside the views' own key path - a key let go, auto-repeat told apart from a tap, the physical key (`RawKey.h`, `ChildWindow::SetRawKeyCallback`) - [docs/window/raw-keys.md](docs/window/raw-keys.md); and how the frame callback is paced, on the platform's own timer or, where a product asks for it, on an integer subdivision of the display's actual refresh rate (`FramePacing.h`, `ChildWindow::SetFramePacing`) - [docs/window/frame-pacing.md](docs/window/frame-pacing.md); and opening an installed file in the system's handler (`window::OpenLocalFile`, `LocalFileOpening.h`: a path, never a URL, refused unless it is an existing regular file - and only ever a path the product built), beside `OpenInBrowser`'s web pages; and what it draws with, the CPU raster it always has or, where a product asks for it and links its back end, the GPU (`GpuDrawing.h`, `ChildWindow::SetDrawing`) - [docs/window/gpu-drawing.md](docs/window/gpu-drawing.md). |
 | `skia/` | Skia, prebuilt from a pinned skia-pack release, and the targets on it. |
 | `app/` | An app's platform layer: the application, where a window goes, the audio settings' widgets, a post to the main thread from any other, the clipboard, the menu bar with its shortcuts (`MenuBar.h`, drawn on Linux by `MenuBarView.h`), and a window's full screen for an app that opts in - [docs/app/platform.md](docs/app/platform.md); and a desktop app's shell on it - its window and loop, its root, theme, widgets, resources and update check ([docs/app/app-shell.md](docs/app/app-shell.md)). |
 | `audio/` | The audio device layer: the toolkit's own back ends on CoreAudio and CoreMIDI, Windows Audio (WASAPI), ASIO and WinMM, ALSA, the ALSA sequencer and JACK, MIDI in and out (output through a wait-free `Send` from any thread, at a time), the settings an app keeps and an offline device, each device's channel names where the API has them (`ChannelNames.h`), and the standing of the audio callback's thread for a consumer's own realtime threads (`RealtimeThreadScope.h`; [docs/audio/native-backends.md](docs/audio/native-backends.md)). |
 | `input/` | The controllers a program reads beside the keyboard - gamepads, joysticks and the arcade encoders that present themselves as USB joysticks - every control a digital one and every change of one an edge: the interface (`Gamepads.h`), what turns a platform's readings into edges with hysteresis and holds every edge to alternation (`GamepadState.h`), the HID arithmetic two back ends share (`HidUsages.h`), and a back end on evdev (`linux/`), XInput and HID (`win/`) and IOKit's HID manager (`mac/`) - [docs/input/gamepads.md](docs/input/gamepads.md). |
 | `net/` | HTTP on the platform's own stack, URLs, SHA-256 and a loopback listener for a sign-in's redirect. |
 | `update/` | The update check against the company's website: the check (`UpdateCheck.h`), a product's description and the one factory its checker comes from (`UpdateProduct.h`), and the Updates menu every product offers (`UpdatesMenu.h`) - [docs/update/update-check.md](docs/update/update-check.md). |
-| `licence/` | A licence's Ed25519 signature checked offline, the machine's store, and the build's demo switch (`DemoMode.h`). |
-| `assets/` | The fonts - the series' serif (Noto Serif) and the monospaced family (Monaspace Xenon, `fonts/monaspace/`), each regular and bold beside its licence - the two knobs' film strips and the CAD models they are rendered from (`assets/knobs/`, each with the scripts that remake its strip), the company's mark and icons, the meters' artwork, and the Python requirements of what the build renders. |
+| `licence/` | A license's Ed25519 signature checked offline, the machine's store, and the build's demo switch (`DemoMode.h`). |
+| `assets/` | The fonts - the series' serif (Noto Serif) and the monospaced family (Monaspace Xenon, `fonts/monaspace/`), each regular and bold beside its license - the two knobs' film strips and the CAD models they are rendered from (`assets/knobs/`, each with the scripts that remake its strip), the company's mark and icons, the meters' artwork, and the Python requirements of what the build renders. |
 | `tests/` | The suites, and what every suite shares (`reckless_toolkit_test_support`), among it an app platform of the suites' own with no display (`FakeAppPlatform.h`). |
 | `cmake/` | The helpers above and the pins (`ToolkitPins.cmake`). |
 | `docs/` | The documents, every one listed in [docs/index.md](docs/index.md), and `docs/namespaces.dox`, every namespace documented once for Doxygen. |
-| `tools/` | The setup scripts, coverage on Windows, every consumer configured on this checkout (`check-consumers.sh`, CI's `consumers` job), the Linux test devices' setup, the licence's reference signer (`licence.py`), the documents' check (`check-docs.py`), the README's filter for Doxygen, and the release signing every product shares (`sign-mac.sh`, `esigner-sign.ps1`, `installer/app.entitlements`; above, under Release signing). |
-| `.githooks/` | `pre-commit` (the one identity, and staged C++ clean under clang-format 22.1.8) and `pre-push` (no push to `main`, no commit under another identity). |
+| `tools/` | The setup scripts, the CI scripts products share (`ci/`; above, under CI scripts), coverage on Windows, every consumer configured on this checkout (`check-consumers.sh`, CI's `consumers` job), the Linux test devices' setup, the license's reference signer (`licence.py`), the documents' check (`check-docs.py`), the README's filter for Doxygen, and the release signing every product shares (`sign-mac.sh`, `esigner-sign.ps1`, `installer/app.entitlements`; above, under Release signing). |
+| `.githooks/` | `pre-commit` (the one identity, and staged C++ clean under clang-format 23.1.5) and `pre-push` (no push to `main`, no commit under another identity). |

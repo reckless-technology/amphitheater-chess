@@ -7,7 +7,7 @@ never a download or an install - only a menu that points at the release's page. 
 
 | Header | What it is |
 |---|---|
-| `update/UpdateCheck.h` | `Checker`: the check itself - the manifest read strictly, the once a day after an answer and once an hour after none, a check on a thread of its own cancelled as the checker goes, the answer and "Check automatically" kept in a file every process of the product shares and read again when another moves it. `kManifestUrl`, the plugins' manifest; `kTrustedPagePrefix`, the only site a manifest may send the person to. |
+| `update/UpdateCheck.h` | `Checker`: the check itself - the manifest read strictly, the once a day after an answer and once an hour after none, a check on a thread of its own canceled as the checker goes, the answer and "Check automatically" kept in a file every process of the product shares and read again when another moves it. `kManifestUrl`, the plugins' manifest; `kTrustedPagePrefix`, the only site a manifest may send the person to. |
 | `update/UpdateProduct.h` | `Product`, a product's description; `MakeChecker`, the one factory every product's checker comes from; `StateFile`, `AllowedByEnvironment` and `VersionOf` beneath it. |
 | `update/UpdatesMenu.h` | The Updates menu every product offers, as the views' menu rows: `UpdatesMenuItems`, `UpdatesSubmenu`, `UpdatesStatusText`, and `ChooseUpdatesItem` for the item chosen. |
 
@@ -45,7 +45,9 @@ The website writes each manifest from the product's newest public release as the
 A checker does nothing on its own: the window's frame calls `Poll(shown)` about once a second, `shown` whether a window
 of the product is on a screen a person can see, and reads `revision()` to know when what the menu or a header says may
 have changed. A check is started by `Poll` when one is due and the window shows and checks are automatic, or by
-`CheckNow`. `available()` is the newer release, where one is out - what a header's UPDATE badge reads.
+`CheckNow`. A check cut short before its answer is taken (the window closed, the process ended) is tried again after an
+hour, as one that found no network is. `available()` is the newer release, where one is out - what a header's UPDATE
+badge reads.
 
 ## The Updates menu
 

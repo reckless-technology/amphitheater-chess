@@ -1,6 +1,6 @@
 // The series' look with no toolkit round it (look): each piece drawn onto a canvas that records what it is asked
 // to draw, and the recording read for what is plain to check - where a plate, a lamp, a lens or a tube lands and in
-// what colours, that the header's rule lies on the plate's seam, which of the knob's frames is drawn and at what size,
+// what colors, that the header's rule lies on the plate's seam, which of the knob's frames is drawn and at what size,
 // how the cached pictures are made through an image backend that keeps no pixels, only how each image was made, and
 // how many of them are kept - a zoom's sizes alone, and one knob strip shared by every strip made from one file -
 // and how the indicators move in seconds: the needle, the lamp's filament and the glow it shows, the peak reading - and
@@ -48,7 +48,7 @@ struct Call
     std::string             op;
     gfx::RectF              rect{};
     float                   value{}; ///< a corner radius, a thickness
-    gfx::Color              color{}; ///< the brush, when it is a colour
+    gfx::Color              color{}; ///< the brush, when it is a color
     bool                    is_gradient{false};
     gfx::Gradient           gradient{};
     gfx::Font               font{};
@@ -477,19 +477,19 @@ TEST(LookMetrics, TheSeriesTableIsReadableWithNoJuce)
     EXPECT_FLOAT_EQ(look::kCaptionFontSize, 12.1f);
     EXPECT_FLOAT_EQ(look::kSmallKnobSide, 60.0f);
     EXPECT_FLOAT_EQ(look::kTextScale, 1.1f);
-    EXPECT_FLOAT_EQ(look::kTitleFontSize, 27.95f);
-    EXPECT_EQ(look::kHeaderInset + look::kLogoWidth + look::kLogoGap, 97) << "where every title starts";
+    EXPECT_FLOAT_EQ(look::kTitleFontSize, 17.329f) << "0.62 of 27.95: the header leaves its level bars room";
+    EXPECT_EQ(look::kHeaderInset + look::kLogoWidth + look::kLogoGap, 76) << "where every title starts";
     EXPECT_EQ(look::colors::kInk.argb(), 0xffe8dcc8u) << "the cream";
     EXPECT_EQ(look::colors::kAmber.argb(), 0xffe0a038u) << "the amber";
     EXPECT_EQ(look::colors::kLensRim.argb(), 0xff7d7a75u) << "the chrome rim";
 }
 
-TEST(LookMetrics, AValueBoxIsEditedInTheDarkSchemesColoursAndADimmedControlIsFadedToTwoFifths)
+TEST(LookMetrics, AValueBoxIsEditedInTheDarkSchemesColorsAndADimmedControlIsFadedToTwoFifths)
 {
     // A knob's value box being typed into, as the releases built on JUCE drew it - the dark scheme of JUCE's fourth
-    // look, which the series' LookAndFeel never recolours there: white text on the box's transparent background made
+    // look, which the series' LookAndFeel never recolors there: white text on the box's transparent background made
     // opaque, so black; the selection in the scheme's blue at 40 % under white; the caret in the blue; the focused
-    // outline in the scheme's grey. And a control a setting ignores faded to 0.4 with its caption.
+    // outline in the scheme's gray. And a control a setting ignores faded to 0.4 with its caption.
     EXPECT_EQ(look::colors::kEditorText.argb(), 0xffffffffu);
     EXPECT_EQ(look::colors::kEditorBackground.argb(), 0xff000000u);
     EXPECT_EQ(look::colors::kEditorHighlight.argb(), 0x6642a2c8u) << "the blue at 40 %";
@@ -557,7 +557,7 @@ TEST(LookPlates, TheLegendPlateStandsOnItsShadowWithTheArrowAtItsRight)
     EXPECT_EQ(held.Of("FillRoundedRect")[0].color, pressed) << "darker while pressed";
 }
 
-TEST(LookPlates, TheSwitchPlateIsTheLegendPlateInThePalettesColours)
+TEST(LookPlates, TheSwitchPlateIsTheLegendPlateInThePalettesColors)
 {
     const auto      palette = look::Palette::Series(kPanel, kPlate);
     RecordingCanvas c;
@@ -613,7 +613,7 @@ TEST(LookPlates, AMenuPlatesArrowIsTheLegendPlatesAndAToggleLampMirrorsIt)
         << "the legend plate's arrow, where the bounds put it";
     EXPECT_EQ(arrow.Of("FillPath")[0].color, look::colors::kInk);
 
-    // The lamp: kPlateLampDiameter across, its centre kArrowInset in from the plate's left edge on its centre line -
+    // The lamp: kPlateLampDiameter across, its center kArrowInset in from the plate's left edge on its center line -
     // the arrow's place mirrored - in a chrome rim; dark, the lens alone; lit, two rings of glow round an amber lens.
     RecordingCanvas dark;
     look::DrawPlateLamp(dark, {10, 10, 96, 28}, false);
@@ -658,12 +658,12 @@ TEST(LookHeader, TheRuleLiesOnTheSeamAndTheTitleFollowsTheMark)
     EXPECT_FLOAT_EQ(last.rect.right(), 600.0f);
     EXPECT_EQ(last.color, rule);
 
-    // The mark kHeaderInset in, fitted to its cell held kLogoInset off the edges: 48 px of a 52 px cell, centred.
+    // The mark kHeaderInset in, fitted to its cell held kLogoInset off the edges: 30 px of a 32 px cell, centered.
     const auto drawn = c.Of("DrawImage");
     ASSERT_EQ(drawn.size(), 1u);
-    EXPECT_TRUE(Near(drawn[0].rect, {42.0f, 5.0f, 48.0f, 48.0f})) << Str(drawn[0].rect);
+    EXPECT_TRUE(Near(drawn[0].rect, {41.0f, 14.0f, 30.0f, 30.0f})) << Str(drawn[0].rect);
 
-    // The title on a row as tall as its font, centred on the header, after the mark and its gap; the stamp after it.
+    // The title on a row as tall as its font, centered on the header, after the mark and its gap; the stamp after it.
     const auto texts = c.Of("DrawText");
     ASSERT_EQ(texts.size(), 2u);
     std::printf("  header 600 x %d: mark %s, title %s, stamp %s, rule on row %.0f\n", look::kHeaderHeight,
@@ -675,7 +675,7 @@ TEST(LookHeader, TheRuleLiesOnTheSeamAndTheTitleFollowsTheMark)
     EXPECT_TRUE(texts[0].font.bold);
     EXPECT_FLOAT_EQ(texts[0].font.height, title_height);
     const int rows = static_cast<int>(std::lrint(title_height));
-    EXPECT_TRUE(Near(texts[0].rect, gfx::RectF(97.0f, static_cast<float>((look::kHeaderHeight - rows) / 2), 463.0f,
+    EXPECT_TRUE(Near(texts[0].rect, gfx::RectF(76.0f, static_cast<float>((look::kHeaderHeight - rows) / 2), 484.0f,
                                                static_cast<float>(rows))))
         << Str(texts[0].rect);
     EXPECT_EQ(texts[1].text, "v0.1.3");
@@ -795,6 +795,97 @@ TEST(LookLamp, TheJewelSitsInTheStripClearOfTheScrewAndGlowsWithItsArgument)
     }
 }
 
+TEST(LookLamp, TheHsvValueKeepsHueAndSaturation)
+{
+    EXPECT_EQ(look::WithHsvValue(gfx::Color{0xff402010}, 1.0), gfx::Color{0xffff8040})
+        << "scaled until the largest is full";
+    EXPECT_EQ(look::WithHsvValue(gfx::Color{0xffe0a038}, 0.5), gfx::Color::FromRgb(0x80, 0x5b, 0x20));
+    EXPECT_EQ(look::WithHsvValue(gfx::Color{0x80ff8000}, 1.0).alpha(), 0xff) << "opaque whatever the input's alpha";
+    EXPECT_EQ(look::WithHsvValue(gfx::Color{0xff000000}, 0.5), gfx::Color::FromRgb(128, 128, 128))
+        << "black has no hue";
+}
+
+TEST(LookLamp, TheLegibleLampIsOpaqueDarkUnlitFullValueLitAndRimmedTwice)
+{
+    const gfx::RectI             header{0, 0, 400, look::kHeaderHeight};
+    const gfx::RectF             jewel{324.0f, 16.0f, 30.0f, 26.0f};
+    const gfx::Color             accent{0xff5e2903};
+    const look::LegibleLampStyle style{0.10, gfx::Color{0xffd0d0d0}, gfx::Color{0xff101010}, 1.0f,
+                                       gfx::Color{0xffffffe0}};
+    const gfx::Color             full = look::WithHsvValue(accent, 1.0);
+    const gfx::Color             dim  = look::WithHsvValue(accent, 0.10);
+    EXPECT_EQ(dim.alpha(), 0xff);
+
+    {
+        RecordingCanvas c;
+        look::DrawLegibleLamp(c, header, 0.0, accent, style);
+        const auto fills = c.Of("FillEllipse");
+        ASSERT_EQ(fills.size(), 2u) << "the halo and the jewel: no center while unlit";
+        EXPECT_TRUE(Near(fills[0].rect, jewel.Expanded(3.0f))) << "the halo kept";
+        EXPECT_EQ(fills[0].color, full.WithAlpha(0.10f));
+        EXPECT_TRUE(Near(fills[1].rect, jewel));
+        EXPECT_EQ(fills[1].color, dim) << "unlit: the same hue, nearly black, opaque";
+        const auto rims = c.Of("DrawEllipse");
+        ASSERT_EQ(rims.size(), 2u);
+        EXPECT_EQ(rims[0].color, style.rim_light) << "the light hairline first, outside";
+        EXPECT_TRUE(Near(rims[0].rect, jewel.Expanded(0.5f))) << "outside the edge, a whole pixel";
+        EXPECT_EQ(rims[1].color, style.rim_dark) << "the dark one just inside the edge";
+        EXPECT_TRUE(Near(rims[1].rect, jewel.Expanded(-0.5f)));
+        EXPECT_FLOAT_EQ(rims[0].value, 1.0f);
+    }
+    {
+        RecordingCanvas              c;
+        const look::LegibleLampStyle wide{0.10, style.rim_light, style.rim_dark, 2.0f, std::nullopt};
+        look::DrawLegibleLamp(c, header, 0.0, accent, wide);
+        const auto rims = c.Of("DrawEllipse");
+        ASSERT_EQ(rims.size(), 2u);
+        EXPECT_TRUE(Near(rims[0].rect, jewel.Expanded(1.0f))) << "a wider stroke still abuts the edge";
+        EXPECT_TRUE(Near(rims[1].rect, jewel.Expanded(-1.0f)));
+        EXPECT_FLOAT_EQ(rims[1].value, 2.0f);
+    }
+    {
+        RecordingCanvas c;
+        look::DrawLegibleLamp(c, header, 1.0, accent, style);
+        const auto fills = c.Of("FillEllipse");
+        ASSERT_EQ(fills.size(), 3u) << "the halo, the jewel and the bright center";
+        EXPECT_TRUE(Near(fills[0].rect, jewel.Expanded(12.0f)));
+        EXPECT_EQ(fills[1].color, full) << "lit: the hue at full value";
+        EXPECT_EQ(fills[2].color, gfx::Color{0xffffffe0}.WithAlpha(1.0f));
+        EXPECT_TRUE(Near(fills[2].rect, gfx::RectF(10.0f, 26.0f / 3.0f).WithCentre(jewel.Centre())));
+    }
+    {
+        RecordingCanvas c;
+        look::DrawLegibleLamp(c, header, 0.5, accent, style);
+        EXPECT_EQ(c.Of("FillEllipse")[1].color, dim.InterpolatedWith(full, 0.5f)) << "the glow blends the two";
+    }
+    {
+        RecordingCanvas              c;
+        const look::LegibleLampStyle plain{0.10, style.rim_light, style.rim_dark, 1.0f, std::nullopt};
+        look::DrawLegibleLamp(c, header, 1.0, accent, plain);
+        EXPECT_EQ(c.Of("FillEllipse").size(), 2u) << "no center when the product gives none";
+    }
+}
+
+TEST(LookLamp, TheLegibleLensIsTheLedCellInTheLegibleStyle)
+{
+    const gfx::RectI             cell{0, 0, look::kLedCell, 58};
+    const gfx::Color             hue{0xff40c060};
+    const look::LegibleLampStyle style{0.10, gfx::Color{0xffd0d0d0}, gfx::Color{0xff101010}, 1.0f, std::nullopt};
+    RecordingCanvas              dark;
+    look::DrawLegibleLedCell(dark, cell, "GATE", hue, 0.0, style);
+    ASSERT_EQ(dark.Of("FillEllipse").size(), 1u) << "unlit, no halo";
+    EXPECT_EQ(dark.Of("FillEllipse")[0].color, look::WithHsvValue(hue, 0.10));
+    EXPECT_FALSE(dark.Of("FillEllipse")[0].is_gradient);
+    ASSERT_EQ(dark.Of("DrawEllipse").size(), 2u);
+    EXPECT_EQ(dark.Of("DrawEllipse")[0].color, style.rim_light);
+    EXPECT_EQ(dark.Of("DrawEllipse")[1].color, style.rim_dark);
+    ASSERT_EQ(dark.Of("DrawText").size(), 1u);
+    RecordingCanvas lit;
+    look::DrawLegibleLedCell(lit, cell, "GATE", hue, 1.0, style);
+    ASSERT_EQ(lit.Of("FillEllipse").size(), 2u) << "a halo behind the lens";
+    EXPECT_EQ(lit.Of("FillEllipse")[1].color, look::WithHsvValue(hue, 1.0));
+}
+
 TEST(LookIndicators, TheLensSitsOnTheFloorWithItsCaptionUnderIt)
 {
     const gfx::RectI cell{0, 0, look::kLedCell, 58};
@@ -827,6 +918,42 @@ TEST(LookIndicators, TheLensSitsOnTheFloorWithItsCaptionUnderIt)
     EXPECT_TRUE(Near(lit.Of("FillEllipse")[0].rect, lens.Expanded(6.0f)));
 }
 
+TEST(LookIndicators, TheShadedLegibleLensKeepsItsGradientAndTakesItsGlassAndRimFromTheProduct)
+{
+    const gfx::RectI            cell{0, 0, look::kLedCell, 58};
+    const float                 floor = look::IndicatorFloor(cell);
+    const gfx::Color            hue{0xffffb640};
+    const look::ShadedLensStyle style{gfx::Color{0xff0d0b09}, 0.3f, 0.2f, gfx::Color{0xffd0d0d0}, 1.5f,
+                                      gfx::Color{0xff101010}, 1.0f};
+    const auto                  lens =
+        gfx::RectF(look::kLensSize, look::kLensSize).WithCentre({30.0f, floor - 1.0f - 0.5f * look::kLensSize});
+
+    RecordingCanvas dark;
+    look::DrawShadedLedCell(dark, cell, "", hue, 0.0, style);
+    ASSERT_EQ(dark.Of("FillEllipse").size(), 1u) << "unlit, no halo";
+    const auto fill = dark.Of("FillEllipse")[0];
+    EXPECT_TRUE(Near(fill.rect, lens));
+    EXPECT_TRUE(fill.is_gradient && fill.gradient.radial) << "still shaded glass";
+    EXPECT_EQ(fill.gradient.start_color, style.unlit_glass.Brighter(0.3f));
+    EXPECT_EQ(fill.gradient.end_color, style.unlit_glass.Darker(0.2f));
+    const auto rims = dark.Of("DrawEllipse");
+    ASSERT_EQ(rims.size(), 2u) << "the rim and the outline";
+    EXPECT_EQ(rims[0].color, style.rim);
+    EXPECT_TRUE(Near(rims[0].rect, lens.Expanded(0.75f)));
+    EXPECT_EQ(rims[1].color, style.outline);
+    EXPECT_TRUE(Near(rims[1].rect, lens.Expanded(2.0f)));
+
+    RecordingCanvas lit;
+    look::DrawShadedLedCell(lit, cell, "", hue, 1.0, style);
+    ASSERT_EQ(lit.Of("FillEllipse").size(), 2u) << "a halo behind the lens";
+    EXPECT_EQ(lit.Of("FillEllipse")[1].gradient.start_color, hue.Brighter(0.3f)) << "lit, the glass is the hue";
+
+    RecordingCanvas             plain;
+    const look::ShadedLensStyle no_outline{style.unlit_glass, 0.3f, 0.2f, style.rim, 1.5f, style.outline, 0.0f};
+    look::DrawShadedLedCell(plain, cell, "", hue, 0.0, no_outline);
+    EXPECT_EQ(plain.Of("DrawEllipse").size(), 1u);
+}
+
 TEST(LookIndicators, ATubeStandsOnTheFloorTheEl34FullHeightThe12ax7Smaller)
 {
     const gfx::RectI cell{0, 0, 96, 140};
@@ -848,7 +975,7 @@ TEST(LookIndicators, ATubeStandsOnTheFloorTheEl34FullHeightThe12ax7Smaller)
         ASSERT_FALSE(paths.empty());
         const auto bottom = paths[0].path_transform.Apply({0.0f, glyph.bounds().bottom()});
         EXPECT_NEAR(bottom.y, floor, 1.0e-3f) << "the pins' ends on the floor";
-        EXPECT_NEAR(bottom.x, 48.0f, 1.0e-3f) << "centred in the cell";
+        EXPECT_NEAR(bottom.x, 48.0f, 1.0e-3f) << "centered in the cell";
         EXPECT_NEAR(paths[0].path_transform.m00, fit.scale, 1.0e-6f) << "the part's millimetres to the area's pixels";
         const auto captions = cold.Of("DrawText");
         ASSERT_EQ(captions.size(), 1u);
@@ -874,7 +1001,7 @@ TEST(LookTubes, ATubeIsTallAndThinItsGlassClearColdAndLitFromItsHeater)
         EXPECT_GT(mm.height(), 2.0f * mm.width()) << "a tube is tall and thin";
         EXPECT_TRUE(mm.Contains(tube.heater()) && mm.Contains(tube.glass_sample()) && mm.Contains(tube.plate_sample()));
 
-        // Fitted into an area twice as wide as it needs, the tube is centred and keeps its proportions.
+        // Fitted into an area twice as wide as it needs, the tube is centered and keeps its proportions.
         const gfx::RectF area{10.0f, 20.0f, 2.0f * mm.width() * 4.0f, mm.height() * 4.0f};
         const auto       fit = tube.FitTo(area);
         EXPECT_FLOAT_EQ(fit.scale, 4.0f) << "the height decides";
@@ -953,7 +1080,7 @@ TEST(LookKnob, TheFrameNearestTheAngleIsDrawnAtThePhysicalSizeItLandsOn)
         ASSERT_EQ(drawn.size(), 1u);
         EXPECT_EQ(drawn[0].image, knob.FramesAtSize(60)[k.frame].data()) << "angle " << k.angle;
         EXPECT_TRUE(Near(drawn[0].rect, gfx::RectF(kSide, kSide).WithCentre({134.0f, 84.0f})))
-            << "centred in the knob area less 4 px a side: " << Str(drawn[0].rect);
+            << "centered in the knob area less 4 px a side: " << Str(drawn[0].rect);
     }
 
     // Each frame cut from the strip and halved while at least 4x the size, then resampled once: 512 to 60 by way of
@@ -1065,7 +1192,7 @@ TEST(LookImages, AShrunkImageIsHalvedWhileTwiceTheSizeThenResampledOnce)
     EXPECT_TRUE(images.are_all_high);
 }
 
-TEST(LookGeometry, APictureFitsCentredAndLandsOnWholePhysicalPixels)
+TEST(LookGeometry, APictureFitsCenteredAndLandsOnWholePhysicalPixels)
 {
     EXPECT_TRUE(
         Near(look::CentredFit({0.0f, 0.0f, 512.0f, 512.0f}, {40.0f, 5.0f, 52.0f, 48.0f}), {42.0f, 5.0f, 48.0f, 48.0f}))
@@ -1079,7 +1206,7 @@ TEST(LookGeometry, APictureFitsCentredAndLandsOnWholePhysicalPixels)
     EXPECT_TRUE(Near(look::OnPhysicalPixels({42.3f, 5.6f, 47.0f, 47.0f}, 96, 96, 2.0f), {42.5f, 5.5f, 48.0f, 48.0f}));
     EXPECT_FLOAT_EQ(look::FitScale({0.0f, 0.0f, 20.0f, 50.0f}, {0.0f, 0.0f, 100.0f, 100.0f}), 2.0f);
     const auto onto = look::FitTransform({-10.0f, 0.0f, 20.0f, 50.0f}, {0.0f, 0.0f, 100.0f, 100.0f});
-    EXPECT_NEAR(onto.Apply({0.0f, 25.0f}).x, 50.0f, 1.0e-4f) << "the source's centre on the target's";
+    EXPECT_NEAR(onto.Apply({0.0f, 25.0f}).x, 50.0f, 1.0e-4f) << "the source's center on the target's";
     EXPECT_NEAR(onto.Apply({0.0f, 25.0f}).y, 50.0f, 1.0e-4f);
 }
 
@@ -1125,6 +1252,15 @@ TEST(LookMeters, TheScalesMeetTheArtworksReferencePointsAndPrintTheirFigures)
     EXPECT_NEAR(rest.x, 500.0 + 646.0 * std::sin(rad), 0.01) << "the 0 turned 34 degrees clockwise";
     EXPECT_NEAR(rest.y, 880.0 - 646.0 * std::cos(rad), 0.01);
     EXPECT_TRUE(figures[10].transform.IsIdentity()) << "the legend upright";
+
+    // A legend given is the one painted, in the same place and style; the default is the Comp's.
+    RecordingCanvas excite;
+    Gain::Paint(excite, "EXCITEMENT");
+    const auto given = excite.Of("DrawText");
+    ASSERT_EQ(given.size(), figures.size());
+    EXPECT_EQ(given[10].text, "EXCITEMENT");
+    EXPECT_EQ(given[11].text, "dB");
+    EXPECT_TRUE(given[10].transform.IsIdentity());
 
     // The level meter's figures upright, the ones over 0 red; its name and PEAK under it.
     RecordingCanvas level;
@@ -1603,9 +1739,9 @@ TEST(LookScope, ClearDropsTheTraceAndPutsTheRangeOnItsFloorUntilTheNextAdvance)
 
 TEST(LookScope, ItPaintsItsScreenAndATraceInTheAccentFittedToThePlot)
 {
-    // The screen fills its bounds in the screen colour; the plot is the bounds less kInset. With no trace a flat line
+    // The screen fills its bounds in the screen color; the plot is the bounds less kInset. With no trace a flat line
     // in the accent crosses the plot's middle; with one, the trace is a stroke in the accent from the plot's left to
-    // its right, normalised to the range so a tone's peaks reach the plot's top and bottom and no further.
+    // its right, normalized to the range so a tone's peaks reach the plot's top and bottom and no further.
     const gfx::RectF bounds{10.0f, 20.0f, 558.0f, 200.0f};
     const gfx::Color ink    = look::colors::kInk;
     const gfx::Color accent = look::colors::kAmber;
@@ -1619,7 +1755,7 @@ TEST(LookScope, ItPaintsItsScreenAndATraceInTheAccentFittedToThePlot)
     const auto fills = empty.Of("FillRoundedRect");
     ASSERT_EQ(fills.size(), 1u);
     EXPECT_TRUE(fills[0].rect == bounds);
-    EXPECT_EQ(fills[0].color, screen) << "the screen in its colour";
+    EXPECT_EQ(fills[0].color, screen) << "the screen in its color";
     EXPECT_TRUE(empty.Of("StrokePath").empty()) << "no trace";
     bool flat = false;
     for (const auto &line : empty.Of("DrawHorizontalLine"))

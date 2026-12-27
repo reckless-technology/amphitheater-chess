@@ -18,7 +18,10 @@
 // wherever their headers are), so a build that silently loses one fails here.
 #include "devices/DeviceSuite.h"
 
+#include <functional>
+
 #include "ChannelNames.h"
+#include "MicrophoneAccess.h"
 #include "MidiOutputSender.h"
 #include "RealtimeThreadScope.h"
 
@@ -1057,6 +1060,184 @@ TEST_P(AudioDevices, RefusesADeviceThatIsNotThereAndOpensTheNextOne)
     EXPECT_GT(after.callbacks(), 0);
 }
 
+// ---- CoreAudio: the microphone permission --------------------------------------------------------------------------
+
+namespace
+{
+using reckless::audio::MicrophoneAccess;
+
+/** A stream's callback that plays silence and counts what the microphone-permission tests judge: the callbacks, those
+    that carried inputs, and the answers told. */
+class AccessRecorder final : public AudioCallback
+{
+  public:
+    void Process(const float *const *inputs, int input_channels, float *const *outputs, int output_channels, int frames,
+                 std::int64_t, bool) noexcept override
+    {
+        for (int channel = 0; channel < output_channels; ++channel)
+        {
+            std::fill(outputs[channel], outputs[channel] + frames, 0.0f);
+        }
+        callbacks_.fetch_add(1, std::memory_order_relaxed);
+        if (inputs != nullptr || input_channels > 0)
+        {
+            with_inputs_.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
+    void StreamFailed() noexcept override
+    {
+    }
+
+    void InputAccessAnswered(MicrophoneAccess access) noexcept override
+    {
+        last_answer_.store(access, std::memory_order_relaxed);
+        answers_.fetch_add(1, std::memory_order_release);
+    }
+
+    int callbacks() const
+    {
+        return callbacks_.load(std::memory_order_relaxed);
+    }
+
+    int with_inputs() const
+    {
+        return with_inputs_.load(std::memory_order_relaxed);
+    }
+
+    int answers() const
+    {
+        return answers_.load(std::memory_order_acquire);
+    }
+
+    MicrophoneAccess last_answer() const
+    {
+        return last_answer_.load(std::memory_order_relaxed);
+    }
+
+  private:
+    std::atomic<int>              callbacks_{0};
+    std::atomic<int>              with_inputs_{0};
+    std::atomic<int>              answers_{0};
+    std::atomic<MicrophoneAccess> last_answer_{MicrophoneAccess::kGranted};
+};
+
+/** The first device CoreAudio lists with inputs, empty where none has any.
+    @param devices  the listing
+    @return         its name */
+std::string AnInputDevice(const std::vector<DeviceInfo> &devices)
+{
+    for (const DeviceInfo &info : devices)
+    {
+        if (info.input_channels > 0)
+        {
+            return info.name;
+        }
+    }
+    return {};
+}
+} // namespace
+
+// A stream that asks for inputs the app may not record from opens its outputs alone and plays, saying why: refused,
+// nothing is asked. The permission is a stand-in's, so no test asks the person at the machine (toolkit #184).
+TEST_P(AudioDevices, PlaysWithoutItsInputsWhenTheMicrophoneIsRefused)
+{
+    if (api_ != "CoreAudio")
+    {
+        GTEST_SKIP() << "the microphone permission is macOS's alone";
+    }
+    const TestDevice device = Find();
+    RECKLESS_NEED_TEST_DEVICE(device);
+    const std::string input = AnInputDevice(system_->Devices());
+    if (input.empty())
+    {
+        GTEST_SKIP() << "CoreAudio lists no device with inputs here";
+    }
+    int                                                  asked = 0;
+    const reckless::audio::ScopedMicrophoneAccessStandIn stand_in(
+        {MicrophoneAccess::kRefused, [&asked](std::function<void(MicrophoneAccess)>) { ++asked; }});
+
+    StreamRequest request = RequestFor(device, false);
+    request.input_device  = input;
+    request.input_count   = 1;
+    AccessRecorder recorder;
+    ASSERT_TRUE(system_->Open(request, recorder)) << system_->LastError();
+    const reckless::audio::StreamFormat format = system_->Format();
+    ASSERT_TRUE(system_->Start()) << system_->LastError();
+    RunFor(0.3);
+    system_->Stop();
+    system_->Close();
+    Table(api_ + ": a refused microphone")
+        .Row("the input asked", input)
+        .Row("opened", Str(format.output_channels) + " outputs, " + Str(format.input_channels) + " inputs")
+        .Row("callbacks", Str(recorder.callbacks()) + ", " + Str(recorder.with_inputs()) + " with inputs")
+        .Print();
+    EXPECT_EQ(format.input_access, MicrophoneAccess::kRefused);
+    EXPECT_EQ(format.input_channels, 0);
+    EXPECT_EQ(format.output_channels, device.channels);
+    EXPECT_GT(recorder.callbacks(), 0) << "a refused microphone stopped playback";
+    EXPECT_EQ(recorder.with_inputs(), 0);
+    EXPECT_EQ(asked, 0) << "a refusal is not asked again";
+}
+
+// Undecided, the stream opens its outputs at once and asks, without waiting for the answer, which its callback is
+// told; a stream closed before the answer is not told it.
+TEST_P(AudioDevices, OpensItsOutputsAtOnceAndAsksWhenTheMicrophoneIsUndecided)
+{
+    if (api_ != "CoreAudio")
+    {
+        GTEST_SKIP() << "the microphone permission is macOS's alone";
+    }
+    const TestDevice device = Find();
+    RECKLESS_NEED_TEST_DEVICE(device);
+    const std::string input = AnInputDevice(system_->Devices());
+    if (input.empty())
+    {
+        GTEST_SKIP() << "CoreAudio lists no device with inputs here";
+    }
+    std::vector<std::function<void(MicrophoneAccess)>>   questions; // asked, never answered by the stand-in itself
+    const reckless::audio::ScopedMicrophoneAccessStandIn stand_in(
+        {MicrophoneAccess::kUndecided,
+         [&questions](std::function<void(MicrophoneAccess)> answered) { questions.push_back(std::move(answered)); }});
+
+    StreamRequest request = RequestFor(device, false);
+    request.input_device  = input;
+    request.input_count   = 1;
+    AccessRecorder recorder;
+    ASSERT_TRUE(system_->Open(request, recorder)) << system_->LastError(); // returns with the question unanswered
+    const reckless::audio::StreamFormat format = system_->Format();
+    ASSERT_TRUE(system_->Start()) << system_->LastError();
+    RunFor(0.3);
+    ASSERT_EQ(questions.size(), 1U) << "an undecided permission is asked once";
+    EXPECT_EQ(recorder.answers(), 0);
+    std::thread system_queue([&questions] { questions.front()(MicrophoneAccess::kGranted); });
+    system_queue.join();
+    const int told_open = recorder.answers();
+    system_->Stop();
+    system_->Close();
+
+    // A second stream asks again, and is closed before the answer comes: no one is told.
+    AccessRecorder closed_first;
+    ASSERT_TRUE(system_->Open(request, closed_first)) << system_->LastError();
+    system_->Close();
+    ASSERT_EQ(questions.size(), 2U);
+    questions.back()(MicrophoneAccess::kGranted);
+
+    Table(api_ + ": an undecided microphone")
+        .Row("the input asked", input)
+        .Row("opened", Str(format.output_channels) + " outputs, " + Str(format.input_channels) + " inputs")
+        .Row("callbacks before the answer", Str(recorder.callbacks()))
+        .Row("answers told", Str(told_open) + " open, " + Str(closed_first.answers()) + " after closing")
+        .Print();
+    EXPECT_EQ(format.input_access, MicrophoneAccess::kUndecided);
+    EXPECT_EQ(format.input_channels, 0);
+    EXPECT_GT(recorder.callbacks(), 0) << "an undecided microphone held playback back";
+    EXPECT_EQ(recorder.with_inputs(), 0);
+    EXPECT_EQ(told_open, 1);
+    EXPECT_EQ(recorder.last_answer(), MicrophoneAccess::kGranted);
+    EXPECT_EQ(closed_first.answers(), 0) << "a closed stream was told an answer";
+}
+
 // ---- Each API: an xrun ---------------------------------------------------------------------------------------------
 
 TEST_P(AudioDevices, CountsAnXrunAndPlaysOnAfterIt)
@@ -1080,7 +1261,8 @@ TEST_P(AudioDevices, CountsAnXrunAndPlaysOnAfterIt)
     RunFor(0.4);
     const std::int64_t before         = recorder.xruns();
     const std::int64_t before_counted = recorder.callbacks();
-    // A stall of two blocks or 30 ms, whichever is longer: long enough past the block to run any device dry.
+    // A stall of two blocks or 30 ms, whichever is longer: long enough past the block to run dry a device that keeps a
+    // block or two ahead, as the interfaces here do (a driver that keeps 100 ms ahead takes it in its stride).
     const int stall_ms =
         std::max(30, static_cast<int>(std::ceil(2000.0 * static_cast<double>(format.block_size) / format.sample_rate)));
     if (device.xrun_by == reckless::audio::test::XrunBy::kStall)
@@ -1416,9 +1598,10 @@ namespace
     @param api      the API's name, for the tables
     @param is_scheduler_timed  whether the machine is one whose timing is a hypervisor's
    (TestDevice::is_scheduler_timed, decided as the suite decides it for the API's audio): there the test's own clock
-   reads and wakes are late by milliseconds, so the median lateness is held to the millisecond and every message to 50
-   ms, and the close is judged only when the test closed in time and counts a message as after it only when it came 50
-   ms after. Real hardware is held to the strict bars: every message within the millisecond, and nothing at all after
+   reads and wakes are late by milliseconds, so every message is held to 50 ms and the median lateness to a millisecond
+   more than that of a thread of the test's own waking at the same times, which is what the machine makes of any
+   thread; and the close is judged only when the test closed in time and counts a message as after it only when it came
+   50 ms after. Real hardware is held to the strict bars: every message within the millisecond, and nothing at all after
    the close. */
 void SendAndReadBack(reckless::audio::MidiSystem &midi, int port, Collected &arrived, const std::string &api,
                      bool is_scheduler_timed)
@@ -1452,7 +1635,21 @@ void SendAndReadBack(reckless::audio::MidiSystem &midi, int port, Collected &arr
     want.emplace_back(past_sent, std::vector<std::uint8_t>(past, past + 3)); // due when it was sent
     std::stable_sort(want.begin(), want.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
 
-    const bool came = arrived.AwaitCount(static_cast<int>(want.size()));
+    // How late the machine wakes any thread, over the same times: a thread that does nothing but wait for each.
+    std::vector<double> wake_lateness;
+    std::thread         waking([&want, &wake_lateness] {
+        for (const auto &message : want)
+        {
+            std::this_thread::sleep_until(
+                std::chrono::steady_clock::time_point(std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::nanoseconds(message.first))));
+            wake_lateness.push_back(static_cast<double>(NowNanoseconds() - message.first) * 1e-3);
+        }
+    });
+    const bool          came = arrived.AwaitCount(static_cast<int>(want.size()));
+    waking.join();
+    std::sort(wake_lateness.begin(), wake_lateness.end());
+    const double wake_median = wake_lateness[wake_lateness.size() / 2];
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     const int counted = arrived.count();
 
@@ -1515,6 +1712,7 @@ void SendAndReadBack(reckless::audio::MidiSystem &midi, int port, Collected &arr
         result.Row("lateness", "median " + Fixed(sorted[sorted.size() / 2], 1) + " us, earliest " +
                                    Fixed(sorted.front(), 1) + " us, latest " + Fixed(sorted.back(), 1) + " us");
     }
+    result.Row("a thread waking at the same times", "median " + Fixed(wake_median, 1) + " us late");
     result.Row("after the output closed",
                Str(after_close) + " messages" +
                    (is_scheduler_timed ? " (counted from 50 ms after CloseAll returned)" : ""));
@@ -1523,8 +1721,8 @@ void SendAndReadBack(reckless::audio::MidiSystem &midi, int port, Collected &arr
                                       (is_close_judged ? "" : ": too late to judge what left after it"));
     result
         .Row("held to", is_scheduler_timed
-                            ? "a scheduler-timed machine's bars: median within 1 ms, each within 50 ms, none 1 ms "
-                              "early; the close judged only when it began in time"
+                            ? "a scheduler-timed machine's bars: median within 1 ms of that thread's, each within 50 "
+                              "ms, none 1 ms early; the close judged only when it began in time"
                             : "real hardware's bars: each within 1 ms of its time (a poll period more for one "
                               "sent for a time past), none 1 ms early, nothing after the close")
         .Print();
@@ -1554,7 +1752,8 @@ void SendAndReadBack(reckless::audio::MidiSystem &midi, int port, Collected &arr
     }
     if (is_scheduler_timed && !sorted.empty())
     {
-        EXPECT_LE(sorted[sorted.size() / 2], 1000.0) << "the median message left more than a millisecond late";
+        EXPECT_LE(sorted[sorted.size() / 2], wake_median + 1000.0)
+            << "the median message left more than a millisecond later than the machine wakes a thread";
     }
     if (is_close_judged)
     {

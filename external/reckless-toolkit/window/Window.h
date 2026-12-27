@@ -197,8 +197,8 @@ class ChildWindow
         change. RECKLESS_REDRAW=bounding in the environment keeps the one rectangle whatever is asked, and
         RECKLESS_REDRAW_CHECK set to a number of frames gives `check_every` to a request for rectangles that gave none.
 
-        **Where a window has no list yet** - on macOS until its surface takes it - the request is
-        accepted, the window goes on painting one bounding rectangle, and the answer says so.
+        **Where a window has no list yet** - on a platform whose surface has not taken it - the request is accepted, the
+        window goes on painting one bounding rectangle, and the answer says so.
         @param request  what the owner asks for; `RedrawRequest{}` for the default
         @return         what the window now does */
     virtual Redraw SetRedraw(const RedrawRequest &request)
@@ -208,14 +208,14 @@ class ChildWindow
     }
 
     /** What the window has painted since it was made, kept in both modes so an owner measures before and after with
-        the same numbers. All zero where the window does not count yet (macOS).
+        the same numbers. All zero from a window that keeps no counts.
         @return  the counts */
     virtual RedrawCounts RedrawCountsNow() const
     {
         return {};
     }
 
-    /** Whether the panel is on a screen a person can see: in a window that is shown and not minimised. What a panel
+    /** Whether the panel is on a screen a person can see: in a window that is shown and not minimized. What a panel
         tells its core once a frame (core::PanelWatch), so what runs only for someone looking stops when nobody is.
         @return  true when the window shows; the default, for a window with no way to know, is true */
     virtual bool Showing() const
@@ -251,7 +251,10 @@ class ChildWindow
         nothing, and a window nobody can see is otherwise given no frames). **Default off.** While on, the visibility
         gate is bypassed for drawing and the frame callback on every platform; IsVisibleOnScreen still tells the truth.
         An app's launch check should set it (the app shell does for `--smoke`). Turning it on draws the whole window
-        again.
+        again. A window made while the environment variable `RECKLESS_DRAW_WHILE_HIDDEN` is `1` starts with it on
+        (VisibilityGate::kDrawWhileHiddenEnvironmentVariable, read once, at creation): a separate host process cannot
+        call into a plugin's own static copy of the toolkit, so a test host sets the variable for the plugin it
+        loads. A call made after creation still wins.
         @param does_draw  true to keep drawing and having frames while hidden */
     virtual void SetDrawsWhileHidden(bool does_draw)
     {
@@ -323,7 +326,7 @@ void RevealInFileManager(const std::string &path);
     @param url  the page's URL */
 void OpenInBrowser(const std::string &url);
 
-/** An installed file - a user guide, a licence, a page of the product's own - opened in whatever the system opens it
+/** An installed file - a user guide, a license, a page of the product's own - opened in whatever the system opens it
     with: `xdg-open` on Linux (the same detached spawn as OpenInBrowser), the shell's ShellExecute on Windows and
     NSWorkspace on macOS. `path` is a filesystem path and nothing else: never parsed as a URL, never handed to a shell
    or split as a command line, so spaces and non-ASCII characters reach the handler intact, and a relative path is made

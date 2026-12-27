@@ -19,14 +19,19 @@
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "AppPlatform.h"
+#include "AppRun.h"
 #include "SkiaCanvas.h"
 #include "TestHostWindow.h"
+#include "View.h"
+#include "Window.h"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -40,6 +45,7 @@
 
 #if defined(__linux__)
 #include "linux/KeySymShortcut.h"
+#include <csignal>
 #include <dlfcn.h>
 #include <unistd.h>
 // Xlib last: its macros (None, Bool, Status, True) would reach into the headers above.
@@ -113,6 +119,37 @@ void RunFor(reckless::app::AppPlatform &platform, double seconds)
     RunUntil(platform, [started, seconds] {
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() >= seconds;
     });
+}
+#endif
+
+#if defined(_WIN32)
+constexpr int kAskings = 1; ///< the close button
+
+/** The person presses a window's close button.
+    @param window  the window */
+void PressClose(const reckless::app::AppWindow &window)
+{
+    PostMessageW(static_cast<HWND>(window.Handle()), WM_CLOSE, 0, 0);
+}
+#elif defined(__linux__)
+constexpr int kAskings = 2; ///< the close button, then a termination signal
+
+/** The person presses a window's close button: the window manager's WM_DELETE_WINDOW, from another connection.
+    @param window  the window */
+void PressClose(const reckless::app::AppWindow &window)
+{
+    Display *display = XOpenDisplay(nullptr);
+    ASSERT_NE(display, nullptr);
+    const auto id = static_cast<::Window>(reinterpret_cast<std::uintptr_t>(window.Handle()));
+    XEvent     close{};
+    close.xclient.type         = ClientMessage;
+    close.xclient.window       = id;
+    close.xclient.message_type = XInternAtom(display, "WM_PROTOCOLS", False);
+    close.xclient.format       = 32;
+    close.xclient.data.l[0]    = static_cast<long>(XInternAtom(display, "WM_DELETE_WINDOW", False));
+    close.xclient.data.l[1]    = CurrentTime;
+    XSendEvent(display, id, False, NoEventMask, &close);
+    XCloseDisplay(display); // sends what is queued
 }
 #endif
 
@@ -361,12 +398,12 @@ TEST(AppPlatform, ATimerTheAppCancelsTicksNoMoreAndMayCancelItselfInItsOwnTick)
     EXPECT_NE(own_token, 0);
     EXPECT_NE(steady, own_token);
     RunFor(*platform, 0.15);
-    EXPECT_GE(steady_ticks, 4) << "a timer runs until it is cancelled";
-    EXPECT_EQ(own_ticks, 3) << "the one that cancelled itself stopped on the third tick";
+    EXPECT_GE(steady_ticks, 4) << "a timer runs until it is canceled";
+    EXPECT_EQ(own_ticks, 3) << "the one that canceled itself stopped on the third tick";
     platform->CancelTimer(steady);
     const int stopped_at = steady_ticks;
     RunFor(*platform, 0.06);
-    EXPECT_EQ(steady_ticks, stopped_at) << "a cancelled timer ticks no more";
+    EXPECT_EQ(steady_ticks, stopped_at) << "a canceled timer ticks no more";
     platform->CancelTimer(steady); // twice, and a token never given, are ignored
     platform->CancelTimer(987654);
 }
@@ -413,6 +450,101 @@ TEST(AppPlatform, AWindowWithNoChildWindowTakesAnExactSizeInUnitsAndTellsNoOneOf
     RunFor(*platform, 0.08);
     EXPECT_EQ(window->ContentSizeInUnits(), (reckless::gfx::PointI{512, 384})) << "its size kept through each";
     EXPECT_TRUE(told_units.empty());
+}
+#endif
+
+#if defined(_WIN32)
+TEST(AppPlatform, AResizableWindowHasAMaximizeButtonAndAFixedOrDialogWindowHasNone)
+{
+    // The Maximize button is the sizing frame's partner (#213): a window opened with a constraint has both, a window
+    // of one size has neither, and a dialog has the frame at most and never the button.
+    const std::unique_ptr<reckless::app::AppPlatform> platform = PlatformOrNull();
+    REQUIRE_PLATFORM(platform);
+    for (const bool is_resizable : {true, false})
+    {
+        for (const bool is_dialog : {false, true})
+        {
+            reckless::app::WindowOptions options;
+            options.title  = "Reckless Platform Test";
+            options.width  = 320;
+            options.height = 200;
+            options.dialog = is_dialog;
+            if (is_resizable)
+            {
+                options.constrain = [](reckless::gfx::PointF proposed) { return proposed; };
+            }
+            const std::unique_ptr<reckless::app::AppWindow> window = platform->OpenWindow(options);
+            ASSERT_NE(window, nullptr);
+            const auto hwnd = static_cast<HWND>(window->Handle());
+            RunFor(*platform, 0.05);
+            const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            EXPECT_EQ((style & WS_THICKFRAME) != 0, is_resizable)
+                << "resizable " << is_resizable << ", dialog " << is_dialog;
+            EXPECT_EQ((style & WS_MAXIMIZEBOX) != 0, is_resizable && !is_dialog)
+                << "resizable " << is_resizable << ", dialog " << is_dialog;
+        }
+    }
+}
+
+TEST(AppPlatform, AShownWindowMadeResizableOrNotStaysShownAndAMaximizedOneIsRestoredWhenMadeFixed)
+{
+    // A window made resizable or not after it is shown - a plug-in's editor, once the plug-in has said whether it
+    // resizes - changes its sizing frame and nothing else. Were the style it was created with written back, the
+    // window would lose WS_VISIBLE: still drawn, but taking no clicks, which go to the window under it (#211).
+    const std::unique_ptr<reckless::app::AppPlatform> platform = PlatformOrNull();
+    REQUIRE_PLATFORM(platform);
+    reckless::app::WindowOptions options;
+    options.title                                          = "Reckless Platform Test";
+    options.width                                          = 320;
+    options.height                                         = 200;
+    const std::unique_ptr<reckless::app::AppWindow> window = platform->OpenWindow(options);
+    ASSERT_NE(window, nullptr);
+    const auto hwnd = static_cast<HWND>(window->Handle());
+    RunFor(*platform, 0.1);
+    if (IsWindowVisible(hwnd) == FALSE)
+    {
+        // A service's window station shows nothing: no window there is ever visible, whatever the style says.
+        if (reckless::test::WindowRequired())
+        {
+            FAIL() << "a window was promised, and the one opened is not shown";
+        }
+        GTEST_SKIP() << "no window is shown in this session (a service's window station)";
+    }
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_STYLE) & (WS_MAXIMIZEBOX | WS_THICKFRAME), 0) << "opened fixed";
+    const reckless::gfx::PointI opened = window->ContentSizeInUnits();
+
+    for (const bool is_resizable : {true, false, true})
+    {
+        ASSERT_TRUE(window->SetUserResizable(is_resizable, {200, 150}, {900, 700}));
+        RunFor(*platform, 0.05);
+        EXPECT_NE(IsWindowVisible(hwnd), FALSE) << "still shown, so still hit-tested, resizable " << is_resizable;
+        EXPECT_EQ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME) != 0, is_resizable) << "the sizing frame";
+        EXPECT_EQ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_MAXIMIZEBOX) != 0, is_resizable) << "the Maximize button";
+        EXPECT_EQ(window->ContentSizeInUnits(), opened) << "the content kept to the pixel";
+    }
+
+    // Resizable and maximized: made resizable again it stays maximized at its size.
+    ShowWindow(hwnd, SW_MAXIMIZE);
+    RunFor(*platform, 0.1);
+    ASSERT_NE(IsZoomed(hwnd), FALSE);
+    RECT maximized{};
+    GetWindowRect(hwnd, &maximized);
+    ASSERT_TRUE(window->SetUserResizable(true, {200, 150}, {900, 700}));
+    RunFor(*platform, 0.05);
+    EXPECT_NE(IsZoomed(hwnd), FALSE) << "still maximized, resizable";
+    EXPECT_NE(IsWindowVisible(hwnd), FALSE);
+    RECT now{};
+    GetWindowRect(hwnd, &now);
+    EXPECT_TRUE(EqualRect(&now, &maximized) != FALSE) << "a maximized window's size is not set";
+    EXPECT_NE(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_MAXIMIZEBOX, 0) << "and keeps its Maximize button";
+
+    // Made fixed while maximized: restored, not left maximized with no button to restore it by.
+    ASSERT_TRUE(window->SetUserResizable(false, {200, 150}, {900, 700}));
+    RunFor(*platform, 0.05);
+    EXPECT_EQ(IsZoomed(hwnd), FALSE) << "restored when it can no longer be maximized";
+    EXPECT_NE(IsWindowVisible(hwnd), FALSE);
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_STYLE) & (WS_MAXIMIZEBOX | WS_THICKFRAME), 0);
+    EXPECT_EQ(window->ContentSizeInUnits(), opened) << "back at the size it had before it was maximized";
 }
 #endif
 
@@ -496,6 +628,63 @@ TEST(AppPlatform, ADescriptorWatchedForTheAppIsPolledByTheLoopUntilItIsUnwatched
     platform->UnwatchFileDescriptor(424242);
     close(fds[0]);
     close(fds[1]);
+}
+#endif
+
+#if !defined(__APPLE__) // the Mac's is test_app_terminate_mac.mm
+TEST(AppPlatform, AnAppAskedAtItsCloseButtonGoesOnUntilItEndsItself)
+{
+    // The app runner on the real platform: the window's own close button - and on Linux then SIGTERM, whose quit
+    // handler is the platform's - asks the app, which is not ready, and the loop goes on until the app's own Quit.
+    const std::unique_ptr<reckless::app::AppPlatform> platform = PlatformOrNull();
+    REQUIRE_PLATFORM(platform);
+
+    /** A child window that draws nothing: the app's views are never shown. */
+    class QuietChild final : public reckless::window::ChildWindow
+    {
+      public:
+        void SetScale(float scale) override
+        {
+            static_cast<void>(scale);
+        }
+
+        void SetFrameCallback(std::function<void()> callback) override
+        {
+            frame_ = std::move(callback);
+        }
+
+      private:
+        std::function<void()> frame_; ///< RunApp's frame callback, never called
+    };
+
+    reckless::view::View root;
+    root.SetBounds({320, 240});
+    int                        asked = 0, ended = 0, ended_while_asked = -1;
+    reckless::app::AppRunHooks hooks;
+    hooks.on_end_query = [&] {
+        if (++asked == kAskings)
+        {
+            platform->CallSoon([&] {
+                ended_while_asked = ended;
+                platform->Quit();
+            });
+        }
+#if defined(__linux__)
+        else
+        {
+            platform->CallSoon([] { raise(SIGTERM); });
+        }
+#endif
+        return reckless::app::EndAnswer::kNotYet;
+    };
+    hooks.on_end  = [&](std::optional<std::pair<int, int>>) { ++ended; };
+    hooks.on_open = [&](reckless::app::AppWindow &window) { platform->CallSoon([&window] { PressClose(window); }); };
+    const auto make_child = [](void *, reckless::view::View &, int, int, float,
+                               std::unique_ptr<reckless::window::RunLoop>) { return std::make_unique<QuietChild>(); };
+    EXPECT_EQ(reckless::app::RunApp(*platform, root, {320, 240}, {}, "Asked Test", "0.0.0", make_child, hooks), 0);
+    EXPECT_EQ(asked, kAskings);
+    EXPECT_EQ(ended_while_asked, 0) << "not ready: the app had not ended";
+    EXPECT_EQ(ended, 1);
 }
 #endif
 
@@ -664,8 +853,8 @@ TEST(AppPlatform, WithNoDisplayThePlatformSaysItCannotTellTheLargestContentRathe
 {
     // An app asks how large its window may be before it opens one (AppRun), and a run with no display - an app's
     // --smoke under ssh, DISPLAY unset - reached the screen's work area through a null connection and ended on
-    // SIGSEGV (Sentinel's app_smoke, jonny-precision, 2026-11-09). With no display there is no screen to fit: {0, 0},
-    // which AppPlatform's contract says is no limit known.
+    // SIGSEGV (Sentinel's app_smoke, a Dell Precision 5530, 2026-11-09). With no display there is no screen to fit: {0,
+    // 0}, which AppPlatform's contract says is no limit known.
     const char *const was  = std::getenv("DISPLAY");
     const std::string kept = was != nullptr ? was : "";
     const bool        had  = was != nullptr;

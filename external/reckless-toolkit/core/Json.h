@@ -433,11 +433,13 @@ class Value
         @param value  the element to add, taken */
     void Append(Value value)
     {
-        if (!IsArray())
+        Array *array = std::get_if<Array>(&value_);
+        if (array == nullptr)
         {
-            value_ = Array{};
+            array = &value_.emplace<Array>();
         }
-        std::get<Array>(value_).push_back(std::move(value));
+        array->emplace_back();
+        array->back().value_.swap(value.value_);
     }
 
     /** Whether two values are the same kind and hold the same: members in the same order for an object.

@@ -8,7 +8,9 @@
 // frame to frame as the CPU raster does, and each frame is that surface drawn into the window surface's back buffer and
 // the buffers swapped, with a swap interval of 0: the frame callback runs on the host loop's 16 ms timer, and a swap
 // that waited for the display would hold that loop - which every window on it shares - for up to a refresh
-// (docs/window/gpu-drawing.md).
+// (docs/window/gpu-drawing.md). Where EGL says how old the back buffer is (EGL_EXT_buffer_age) only the part it lacks
+// is drawn into it, and where it takes the damage (EGL_KHR_swap_buffers_with_damage, or the EXT one) the swap says
+// which part changed (window/PartialPresent.h); the whole surface is presented wherever either is in doubt.
 //
 // No GL header is included and no GL library linked: every GL function is EGL's to give (eglGetProcAddress, which
 // EGL_KHR_client_get_all_proc_addresses makes good for the core functions too), so the one library this adds to a
@@ -16,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,8 +33,11 @@
 #include "include/gpu/ganesh/gl/GrGLDirectContext.h"
 #include "include/gpu/ganesh/gl/GrGLInterface.h"
 
+#include "GpuDrawing.h"
 #include "GpuDrawingBackend.h"
 #include "GpuSurfacePresenter.h"
+#include "PartialPresent.h"
+#include "ProcessEnvironment.h"
 
 // Xlib and EGL after Skia's headers: Xlib's macros (None, Bool, Status, Success, Always) would reach into them. Xlib
 // first, which EGL's own platform header includes only where it is told to (USE_X11).
@@ -58,6 +64,10 @@ constexpr unsigned kGlBack     = 0x0405; ///< GL_BACK
 using GetStringFunction           = const unsigned char *(*)(unsigned); ///< glGetString
 using DrawBufferFunction          = void (*)(unsigned);                 ///< glDrawBuffer, glReadBuffer
 using GraphicsResetStatusFunction = unsigned (*)();                     ///< glGetGraphicsResetStatus(ARB, KHR)
+/// eglSwapBuffersWithDamageKHR or eglSwapBuffersWithDamageEXT, which take the same arguments.
+using SwapWithDamageFunction = EGLBoolean (*)(EGLDisplay, EGLSurface, const EGLint *, EGLint);
+static_assert(sizeof(EGLint) == sizeof(std::int32_t),
+              "a swap's damage is handed to EGL as it is built (BottomUpDamage)");
 
 /** An EGL or GL function by name, as EGL gives it; null where it has none.
     @param name  the function's name
@@ -95,7 +105,7 @@ bool NamesExtension(const char *extensions, const char *name) noexcept
     from the display alone, before any context is made, so a machine that has only llvmpipe - CI's runners, which are
     also the machines the chess matches run on - never starts a software rasteriser's threads for a window. Asked
     through the device query, which a driver without it (NVIDIA's names no such extension) answers no to.
-    @param display     the initialised EGL display
+    @param display     the initialized EGL display
     @param client_extensions  EGL's client extensions
     @return            true when the device is software */
 bool IsSoftwareDevice(EGLDisplay display, const char *client_extensions) noexcept
@@ -120,7 +130,7 @@ bool IsSoftwareDevice(EGLDisplay display, const char *client_extensions) noexcep
 /** The config a window of `visual` is drawn to with desktop GL: one whose native visual is the window's own - the
     window was made with its parent's visual, and keeps it - with eight bits of red, green and blue, eight of stencil
     where one has them, and the fewest depth bits and samples of the rest, since Skia draws with neither.
-    @param display  the initialised EGL display
+    @param display  the initialized EGL display
     @param visual   the window's visual
     @param config   set to the config chosen
     @return         true when there is one */
@@ -179,8 +189,9 @@ bool ChooseConfig(EGLDisplay display, Visual *visual, EGLConfig &config) noexcep
 /** A desktop GL context on `config`: robust - a driver reset reported, not hidden - where the driver makes one, and
     the context EGL makes by itself where not. EGL 1.5's own attributes are asked first and EGL_KHR_create_context's
     flags after: EGL_EXT_create_context_robustness's attributes are for OpenGL ES alone, and every driver measured
-    refused them for desktop GL (Mesa 25.2.8 on Intel and llvmpipe, NVIDIA 580.178.04; jonny-precision, 2026-11-08).
-    @param display     the initialised EGL display, the GL API bound
+    refused them for desktop GL (Mesa 25.2.8 on Intel and llvmpipe, NVIDIA 580.178.04; a Dell Precision 5530,
+   2026-11-08).
+    @param display     the initialized EGL display, the GL API bound
     @param config      the config
     @param is_egl_1_5  whether the display is EGL 1.5 or later
     @param extensions  the display's extensions
@@ -220,18 +231,29 @@ class EglPresenter final : public SkiaGpuPresenter
 {
   public:
     /** The presenter over what MakeEglPresenter made, which it owns from here.
-        @param display       the EGL display on the window's connection, which the presenter terminates
-        @param surface       the window surface on the window
-        @param gl            the GL context
-        @param context       Skia's GPU context on `gl`
-        @param reset_status  the GL's reset status function, where the context is a robust one; null where not
-        @param stencil_bits  the config's stencil bits
-        @param has_alpha     whether the config's buffer has an alpha channel */
+        @param display           the EGL display on the window's connection, which the presenter terminates
+        @param surface           the window surface on the window
+        @param gl                the GL context
+        @param context           Skia's GPU context on `gl`
+        @param reset_status      the GL's reset status function, where the context is a robust one; null where not
+        @param stencil_bits      the config's stencil bits
+        @param has_alpha         whether the config's buffer has an alpha channel
+        @param has_buffer_age    whether the back buffer's age is to be asked (EGL_EXT_buffer_age offered, and the
+                                 partial present not turned off)
+        @param swap_with_damage  the swap that takes the damage, where it is offered and the partial present is not
+                                 turned off; null where not */
     EglPresenter(EGLDisplay display, EGLSurface surface, EGLContext gl, sk_sp<GrDirectContext> context,
-                 GraphicsResetStatusFunction reset_status, int stencil_bits, bool has_alpha) noexcept
+                 GraphicsResetStatusFunction reset_status, int stencil_bits, bool has_alpha, bool has_buffer_age,
+                 SwapWithDamageFunction swap_with_damage) noexcept
         : SkiaGpuPresenter(std::move(context)), display_(display), surface_(surface), gl_(gl),
-          reset_status_(reset_status), stencil_bits_(stencil_bits), has_alpha_(has_alpha)
+          reset_status_(reset_status), swap_with_damage_(swap_with_damage), stencil_bits_(stencil_bits),
+          has_alpha_(has_alpha), has_buffer_age_(has_buffer_age)
     {
+    }
+
+    bool IsPresentPartial() const override
+    {
+        return has_buffer_age_;
     }
 
     /** Skia's GPU resources let go on the context while it is current - and abandoned, so a surface someone still
@@ -312,14 +334,50 @@ class EglPresenter final : public SkiaGpuPresenter
         return is_context_lost_ || (reset_status_ != nullptr && reset_status_() != kGlNoError);
     }
 
+    int BackBufferAge() noexcept override
+    {
+        // Asked every frame, the surface current and before anything is drawn on the back buffer, as the
+        // specification asks: the age is the buffer's to be drawn on now, and a driver may turn over any number.
+        EGLint age = 0;
+        if (!has_buffer_age_ || eglQuerySurface(display_, surface_, EGL_BUFFER_AGE_EXT, &age) != EGL_TRUE || age < 0)
+        {
+            return 0;
+        }
+        return age;
+    }
+
+    bool SwapBuffersWithDamage(std::span<const gfx::RectI> damage) noexcept override
+    {
+        if (swap_with_damage_ == nullptr || !back_buffer_)
+        {
+            return false;
+        }
+        // EGL counts the rectangles from the bottom left of the surface, which the frame is drawn at the top of.
+        BottomUpDamage(damage, back_buffer_->height(), damage_rectangles_);
+        if (swap_with_damage_(display_, surface_, damage_rectangles_.data(), static_cast<EGLint>(damage.size())) ==
+            EGL_TRUE)
+        {
+            return true;
+        }
+        if (eglGetError() == EGL_CONTEXT_LOST)
+        {
+            is_context_lost_ = true;
+            return true; // nothing more to swap on
+        }
+        return false; // refused, and nothing swapped: the plain swap presents the frame instead
+    }
+
     EGLDisplay                  display_;                ///< the EGL display on the window's connection.
     EGLSurface                  surface_;                ///< the window surface on the window.
     EGLContext                  gl_;                     ///< the GL context.
     GraphicsResetStatusFunction reset_status_{nullptr};  ///< the reset status, for a robust context; null otherwise.
+    SwapWithDamageFunction      swap_with_damage_;       ///< the swap that takes the damage; null where not used.
     int                         stencil_bits_;           ///< the config's stencil bits.
     bool                        has_alpha_;              ///< whether the config's buffer has alpha.
+    bool                        has_buffer_age_;         ///< whether the back buffer's age is asked.
     mutable bool                is_context_lost_{false}; ///< EGL said EGL_CONTEXT_LOST to a make-current or swap.
     sk_sp<SkSurface>            back_buffer_;            ///< the window's framebuffer, wrapped at the surface's size.
+    std::vector<std::int32_t>   damage_rectangles_;      ///< the swap's damage, x, y, width, height from bottom left.
 };
 
 /** The presenter on `window`, or null and the step that refused: the EGL display on the window's connection, its
@@ -376,7 +434,9 @@ GpuPresenterMade MakeEglPresenter(Display *x_display, ::Window window, Visual *v
         made.why = why;
         return std::move(made);
     };
-    if (IsSoftwareDevice(display, client_extensions))
+    const bool is_software_allowed =
+        IsSoftwareGpuDrawingAllowed(core::EnvironmentVariable(kGpuDrawingEnvironmentVariable));
+    if (!is_software_allowed && IsSoftwareDevice(display, client_extensions))
     {
         return give_up(DrawingFallback::kSoftwareRenderer);
     }
@@ -414,7 +474,7 @@ GpuPresenterMade MakeEglPresenter(Display *x_display, ::Window window, Visual *v
     const auto *renderer   = get_string != nullptr ? reinterpret_cast<const char *>(get_string(kGlRenderer)) : nullptr;
     const auto *gl_version = get_string != nullptr ? reinterpret_cast<const char *>(get_string(kGlVersion)) : nullptr;
     made.renderer = std::string(renderer != nullptr ? renderer : "") + ", " + (gl_version != nullptr ? gl_version : "");
-    if (IsSoftwareRenderer(renderer))
+    if (!is_software_allowed && IsSoftwareRenderer(renderer))
     {
         return give_up(DrawingFallback::kSoftwareRenderer);
     }
@@ -432,7 +492,7 @@ GpuPresenterMade MakeEglPresenter(Display *x_display, ::Window window, Visual *v
         // framebuffer starts with its draw and read buffers at GL_NONE (OpenGL 4.6 core, 17.4.1 and 18.2.1), and
         // binding the window's surface after does not change them. NVIDIA keeps to that, and every frame went
         // nowhere - the window read back black - until they were set; Mesa starts them at GL_BACK regardless
-        // (NVIDIA 580.178.04 and Mesa 25.2.8, jonny-precision, 2026-11-08).
+        // (NVIDIA 580.178.04 and Mesa 25.2.8, a Dell Precision 5530, 2026-11-08).
         const auto draw_buffer = EglFunction<DrawBufferFunction>("glDrawBuffer");
         const auto read_buffer = EglFunction<DrawBufferFunction>("glReadBuffer");
         if (draw_buffer == nullptr || read_buffer == nullptr)
@@ -473,9 +533,24 @@ GpuPresenterMade MakeEglPresenter(Display *x_display, ::Window window, Visual *v
     EGLint alpha_bits   = 0;
     eglGetConfigAttrib(display, config, EGL_STENCIL_SIZE, &stencil_bits);
     eglGetConfigAttrib(display, config, EGL_ALPHA_SIZE, &alpha_bits);
+    // The partial present where EGL offers the buffer's age, and the swap told the damage where it offers that; the
+    // run can put every present back on the whole surface (RECKLESS_GPU_PARTIAL_PRESENT=off).
+    const bool is_partial_off =
+        IsPartialPresentForcedOff(core::EnvironmentVariable(kPartialPresentEnvironmentVariable));
+    const bool             has_buffer_age   = !is_partial_off && NamesExtension(extensions, "EGL_EXT_buffer_age");
+    SwapWithDamageFunction swap_with_damage = nullptr;
+    if (!is_partial_off && NamesExtension(extensions, "EGL_KHR_swap_buffers_with_damage"))
+    {
+        swap_with_damage = EglFunction<SwapWithDamageFunction>("eglSwapBuffersWithDamageKHR");
+    }
+    if (swap_with_damage == nullptr && !is_partial_off &&
+        NamesExtension(extensions, "EGL_EXT_swap_buffers_with_damage"))
+    {
+        swap_with_damage = EglFunction<SwapWithDamageFunction>("eglSwapBuffersWithDamageEXT");
+    }
     eglBindAPI(previous_api);
     made.presenter = std::make_unique<EglPresenter>(display, surface, gl, std::move(context), reset_status,
-                                                    stencil_bits, alpha_bits > 0);
+                                                    stencil_bits, alpha_bits > 0, has_buffer_age, swap_with_damage);
     made.why       = DrawingFallback::kNone;
     return made;
 }

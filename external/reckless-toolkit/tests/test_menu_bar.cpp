@@ -42,7 +42,7 @@ MenuBar SampleBar(std::vector<std::string> &log)
                  MenuEntry::Item("Quit", 14, Shortcut::Primary('q'))}));
     MenuEntry flip = MenuEntry::Item("Flip Board", 21, Shortcut::Plain('f'), [&log] { log.push_back("flip"); });
     flip.checked   = true;
-    MenuEntry gone = MenuEntry::Item("Analyse", 22, Shortcut::Primary('a', true));
+    MenuEntry gone = MenuEntry::Item("Analyze", 22, Shortcut::Primary('a', true));
     gone.enabled   = false;
     bar.menus.push_back(
         MenuEntry::Menu("View", {flip, gone, MenuEntry::Item("Engine Log", 23, Shortcut::Plain(ShortcutKey::kF5))}));
@@ -188,6 +188,17 @@ TEST(MenuBar, EachPlatformWritesAShortcutItsOwnWay)
     EXPECT_EQ(ShortcutText(Shortcut::Plain(ShortcutKey::kEscape), false), "Esc");
 }
 
+TEST(MenuBar, TheMacsApplicationMenuShortcutsAreListedOnEveryPlatform)
+{
+    // Hide, Hide Others and Quit, as a Mac draws them: what an app refuses when the person chooses its keys.
+    std::vector<std::string> written;
+    for (const Shortcut &shortcut : reckless::app::MacApplicationMenuShortcuts())
+    {
+        written.push_back(ShortcutText(shortcut, true));
+    }
+    EXPECT_EQ(written, (std::vector<std::string>{"\xe2\x8c\x98H", "\xe2\x8c\xa5\xe2\x8c\x98H", "\xe2\x8c\x98Q"}));
+}
+
 TEST(MenuBar, EntriesAreNumberedDepthFirstAndChosenByTheirActionThenTheirId)
 {
     std::vector<std::string> log;
@@ -252,6 +263,29 @@ TEST(MenuBar, AnEntrysOtherShortcutsChooseItTooAndTheMenuShowsTheOneAlone)
     const std::vector<reckless::view::MenuItem> rows = controller.ItemsOf(controller.bar().menus[0].submenu);
     ASSERT_EQ(rows.size(), 2u);
     EXPECT_EQ(rows[0].shortcut, "Ctrl+=") << "the menu shows the one shortcut";
+}
+
+TEST(MenuBar, ANoteIsNumberedAsNoCommandAndTheDrawnMenuCarriesItsFlag)
+{
+    MenuBar bar;
+    bar.menus.push_back(MenuEntry::Menu(
+        "View", {MenuEntry::Item("Larger", 41), MenuEntry::Note("Drawn by the CPU"), MenuEntry::Item("Smaller", 42)}));
+    MenuBarController controller;
+    controller.Set(bar, {});
+    EXPECT_EQ(controller.command_count(), 2) << "a note is no command";
+    const std::vector<MenuEntry> &entries = controller.bar().menus[0].submenu;
+    ASSERT_EQ(entries.size(), 3u);
+    EXPECT_TRUE(entries[1].is_note);
+    EXPECT_EQ(controller.CommandOf(entries[1]), 0);
+    const std::vector<reckless::view::MenuItem> rows = controller.ItemsOf(entries);
+    ASSERT_EQ(rows.size(), 3u);
+    EXPECT_FALSE(rows[0].is_note);
+    EXPECT_TRUE(rows[1].is_note) << "ItemsOf carries the flag to the drawn menu";
+    EXPECT_EQ(rows[1].text, "Drawn by the CPU");
+    EXPECT_EQ(rows[1].id, 0);
+    EXPECT_FALSE(rows[1].separator);
+    EXPECT_FALSE(rows[2].is_note);
+    EXPECT_EQ(rows[2].id, 2) << "the command after a note is numbered as if it were not there";
 }
 
 TEST(MenuBar, AnEntryIsFoundByItsIdForTheAppMenusAbout)
