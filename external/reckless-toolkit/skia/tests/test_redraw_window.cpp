@@ -9,8 +9,10 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
@@ -25,6 +27,7 @@
 #include "TestHostWindow.h"
 #include "View.h"
 #include "Window.h"
+#include "ZoomView.h"
 
 // Xlib last: its macros (None, Bool, Status) would reach into the headers above.
 #include <X11/Xlib.h>
@@ -60,16 +63,32 @@ class TurnedLoop final : public window::RunLoop
     /** Up to `milliseconds` waited for a watched descriptor, then every watch read and the timer ticked. */
     void Turn(int milliseconds = 3)
     {
+        WaitOnWatches(milliseconds);
+        TurnTimer();
+    }
+
+    /** Up to `milliseconds` waited for a watched descriptor to have something to read, then every watch read: what a
+        host's loop does as a batch of events arrives between its timer's ticks.
+        @param milliseconds  the longest wait
+        @return              true where a descriptor had something to read before the wait ended */
+    bool WaitOnWatches(int milliseconds)
+    {
         std::vector<pollfd> descriptors;
         for (const Watch &watch : watches_)
         {
             descriptors.push_back({watch.fd, POLLIN, 0});
         }
-        poll(descriptors.data(), descriptors.size(), milliseconds);
+        const bool is_readable = poll(descriptors.data(), descriptors.size(), milliseconds) > 0;
         for (std::size_t i = 0; i < watches_.size(); ++i)
         {
             watches_[i].ready();
         }
+        return is_readable;
+    }
+
+    /** The timer ticked, and no descriptor read: a frame, where the window is paced on the loop's timer. */
+    void TurnTimer()
+    {
         if (tick_)
         {
             tick_();
@@ -105,6 +124,16 @@ class Plate final : public view::View
         c.SetColor(Color(color_));
         c.FillRect(LocalBounds());
     }
+
+    void MouseDown(const view::MouseEvent &) override
+    {
+        if (on_press)
+        {
+            on_press();
+        }
+    }
+
+    std::function<void()> on_press; ///< run on a press on the view; nothing where empty
 
   private:
     std::uint32_t color_;
@@ -207,6 +236,74 @@ class Fixture
         delta.checked_frames -= before.checked_frames;
         delta.unasked_frames -= before.unasked_frames;
         return delta;
+    }
+
+    /** One event sent to the child's window from the suite's own connection, which the window reads and does nothing
+        with: a client message of a type it does not know, so a batch of events arrives and changes nothing.
+        @param type  the message's type, an atom interned on the suite's connection */
+    void Nudge(Atom type)
+    {
+        XEvent event{};
+        event.xclient.type         = ClientMessage;
+        event.xclient.display      = display;
+        event.xclient.window       = ChildWindow();
+        event.xclient.message_type = type;
+        event.xclient.format       = 32;
+        XSendEvent(display, event.xclient.window, False, NoEventMask, &event);
+        XSync(display, False);
+    }
+
+    /** An expose of `area` sent to the child's window, as the server sends one where a window was uncovered.
+        @param area  the part to paint again, in the window's pixels */
+    void SendExpose(RectI area)
+    {
+        XEvent event{};
+        event.xexpose.type    = Expose;
+        event.xexpose.display = display;
+        event.xexpose.window  = ChildWindow();
+        event.xexpose.x       = area.x();
+        event.xexpose.y       = area.y();
+        event.xexpose.width   = area.width();
+        event.xexpose.height  = area.height();
+        XSendEvent(display, event.xexpose.window, False, ExposureMask, &event);
+        XSync(display, False);
+    }
+
+    /** A press and a release of the first button at `at`, sent to the child's window as the server sends them.
+        @param at  where, in the window's pixels */
+    void Click(gfx::PointI at)
+    {
+        for (const int type : {ButtonPress, ButtonRelease})
+        {
+            XEvent event{};
+            event.xbutton.type        = type;
+            event.xbutton.display     = display;
+            event.xbutton.window      = ChildWindow();
+            event.xbutton.root        = DefaultRootWindow(display);
+            event.xbutton.x           = at.x;
+            event.xbutton.y           = at.y;
+            event.xbutton.button      = Button1;
+            event.xbutton.same_screen = True;
+            XSendEvent(display, event.xbutton.window, False, type == ButtonPress ? ButtonPressMask : ButtonReleaseMask,
+                       &event);
+        }
+        XSync(display, False);
+    }
+
+    /** Every event the window has coming read - the server's word that it has read the last put among them - so the
+        next batch the suite waits on is the one it sends. */
+    void Drain()
+    {
+        while (turns->WaitOnWatches(20))
+        {
+        }
+    }
+
+    /** The paints made so far.
+        @return  the window's count of frames painted */
+    std::uint64_t Paints() const
+    {
+        return child->RedrawCountsNow().frames;
     }
 
     /** The X window the child is. */
@@ -450,5 +547,489 @@ TEST(RedrawWindow, TheEnvironmentsCheckGivesARequestForRectanglesItsCheckEvery)
     const auto counts = f.Step([&] { ChangeBoth(f, 0xffc08040u, 0xff40c080u); });
     EXPECT_GE(counts.checked_frames, 1u);
     EXPECT_EQ(counts.unasked_frames, 0u);
+}
+
+// ---- one paint a frame ---------------------------------------------------------------------------------------------
+// A window that changed every frame painted about twice a frame on a real display (a consumer measured 116 to 122
+// paints a second at 60 Hz, issue 206): a change made between frames - the product's own timer stepping its views -
+// was painted by whichever batch of events came next, and the frame's own change again at the frame. Xvfb's clock
+// names no rate, so here the loop's timer is the frame, as it is wherever the display's clock is not had; the rule is
+// the same on the clock (window::DoesLoopTickBeginAFrame).
+
+TEST(RedrawWindow, AWindowChangingEveryFramePaintsOnceAFrameWhateverBatchesOfEventsArriveBetween)
+{
+    Fixture f;
+    START_OR_RETURN(f);
+    const Atom    nudge = XInternAtom(f.display, "RECKLESS_TEST_NUDGE", False);
+    std::uint32_t shade = 0;
+    f.child->SetFrameCallback([&] {
+        f.a.SetColorValue(0xff000000u | (++shade & 0xffu)); // the frame's own change, every frame
+        f.a.Repaint();
+    });
+    constexpr int              kFrames        = 30;
+    constexpr int              kBatchesAFrame = 3;
+    int                        batches_read   = 0;
+    std::vector<std::uint64_t> paints;
+    for (int frame = 0; frame < kFrames; ++frame)
+    {
+        const std::uint64_t at_frame = f.Paints();
+        f.turns->TurnTimer(); // a frame: its callback changes `a`, and the window paints
+        f.b.SetColorValue(0xff000000u | ((shade & 0xffu) << 8)); // between frames, as a product's own timer does
+        f.b.Repaint();
+        for (int batch = 0; batch < kBatchesAFrame; ++batch)
+        {
+            f.Nudge(nudge);
+            batches_read += f.turns->WaitOnWatches(1000) ? 1 : 0;
+        }
+        paints.push_back(f.Paints() - at_frame);
+    }
+    EXPECT_EQ(batches_read, kFrames * kBatchesAFrame) << "every batch of events arrived";
+    std::map<std::uint64_t, int> frames_by_paints;
+    for (const std::uint64_t count : paints)
+    {
+        ++frames_by_paints[count];
+    }
+    std::string histogram;
+    for (const auto &[count, frames] : frames_by_paints)
+    {
+        histogram += " " + std::to_string(frames) + " frames of " + std::to_string(count) + " paints;";
+    }
+    std::printf("[ paints a frame ] %d frames, %d batches of events between each two:%s\n", kFrames, kBatchesAFrame,
+                histogram.c_str());
+    for (int frame = 1; frame < kFrames; ++frame) // the first frame paints what the last Settle left, if anything
+    {
+        EXPECT_EQ(paints[static_cast<std::size_t>(frame)], 1u) << "frame " << frame;
+    }
+    f.turns->TurnTimer(); // the last change between frames, held for this frame, is painted at it
+    std::string why;
+    EXPECT_TRUE(f.ScreenIsAWholePaint(why)) << why;
+    f.child->SetFrameCallback(nullptr);
+}
+
+TEST(RedrawWindow, ABatchOfEventsPaintsNothingWhereNothingChangedOutsideTheFrame)
+{
+    // The batches alone never caused the second paint: a frame's change is painted at the frame, and a batch that
+    // changes nothing finds nothing left to paint.
+    Fixture f;
+    START_OR_RETURN(f);
+    const Atom    nudge = XInternAtom(f.display, "RECKLESS_TEST_NUDGE", False);
+    std::uint32_t shade = 0;
+    f.child->SetFrameCallback([&] {
+        f.a.SetColorValue(0xff000000u | (++shade & 0xffu));
+        f.a.Repaint();
+    });
+    f.turns->TurnTimer();
+    for (int frame = 0; frame < 10; ++frame)
+    {
+        const std::uint64_t at_frame = f.Paints();
+        f.turns->TurnTimer();
+        for (int batch = 0; batch < 3; ++batch)
+        {
+            f.Nudge(nudge);
+            EXPECT_TRUE(f.turns->WaitOnWatches(1000)) << "the batch arrived";
+        }
+        EXPECT_EQ(f.Paints() - at_frame, 1u) << "frame " << frame;
+    }
+    f.child->SetFrameCallback(nullptr);
+}
+
+TEST(RedrawWindow, AnIdleWindowPaintsAnExposeAndAPressAtTheBatchThatBringsThem)
+{
+    // Nothing is waiting for a frame: a window that has not painted since its last frame paints at once, as it always
+    // did, so an expose or a press is shown with no frame's wait - and would be where no frame ever came.
+    Fixture f;
+    START_OR_RETURN(f);
+    f.child->SetRedraw({window::Redraw::kRectangles, 0});
+    f.Settle();
+    f.turns->TurnTimer();
+    f.turns->TurnTimer(); // frames with nothing to paint
+    f.Drain();
+
+    std::uint64_t before = f.Paints();
+    f.SendExpose({0, 60, kWidth, 10});
+    ASSERT_TRUE(f.turns->WaitOnWatches(1000));
+    EXPECT_EQ(f.Paints() - before, 1u) << "the expose, painted at the batch that brought it";
+
+    f.a.on_press = [&] {
+        f.a.SetColorValue(0xffc08040u);
+        f.a.Repaint();
+    };
+    f.turns->TurnTimer(); // a new frame: the window has painted nothing in it
+    f.Drain();
+    before = f.Paints();
+    f.Click({20, 20});
+    ASSERT_TRUE(f.turns->WaitOnWatches(1000));
+    EXPECT_EQ(f.Paints() - before, 1u) << "the press, painted at the batch that brought it";
+    std::string why;
+    EXPECT_TRUE(f.ScreenIsAWholePaint(why)) << why;
+}
+
+TEST(RedrawWindow, AnExposeOrAPressAfterAFramesPaintIsPaintedAtTheNextFrameAndNotLost)
+{
+    // A window that has painted in this frame already holds what comes after, for the next frame: one frame's wait,
+    // which is what a frame's limit costs a press while the window is changing every frame.
+    Fixture f;
+    START_OR_RETURN(f);
+    f.child->SetRedraw({window::Redraw::kRectangles, 0});
+    f.Settle();
+    std::uint32_t shade = 0;
+    f.child->SetFrameCallback([&] {
+        f.b.SetColorValue(0xff000000u | (++shade & 0xffu));
+        f.b.Repaint();
+    });
+    f.turns->TurnTimer(); // a frame, painted
+    f.Drain();
+
+    std::uint64_t before = f.Paints();
+    f.SendExpose({0, 60, kWidth, 10});
+    ASSERT_TRUE(f.turns->WaitOnWatches(1000));
+    EXPECT_EQ(f.Paints() - before, 0u) << "held for the next frame";
+    window::RedrawCounts at = f.child->RedrawCountsNow();
+    f.turns->TurnTimer();
+    window::RedrawCounts after = f.child->RedrawCountsNow();
+    EXPECT_EQ(after.frames - at.frames, 1u) << "painted at the next frame, with the frame's own change";
+    EXPECT_EQ(after.rectangles - at.rectangles, 2u) << "the strip and the view the frame changed";
+
+    f.a.on_press = [&] {
+        f.a.SetColorValue(0xffc08040u);
+        f.a.Repaint();
+    };
+    f.Drain();
+    before = f.Paints();
+    f.Click({20, 20});
+    ASSERT_TRUE(f.turns->WaitOnWatches(1000));
+    EXPECT_EQ(f.Paints() - before, 0u) << "held for the next frame";
+    f.turns->TurnTimer();
+    EXPECT_EQ(f.Paints() - before, 1u) << "painted at the next frame";
+    f.child->SetFrameCallback(nullptr);
+    std::string why;
+    EXPECT_TRUE(f.ScreenIsAWholePaint(why)) << why;
+}
+
+// ---- moving the kept pixels (View::MovePixels) ---------------------------------------------------------------------
+// A timeline's lanes scrolled a few pixels a frame in a real window: the raster's pixels moved after the server has
+// read the last frame and before the list is painted, the moved area put on screen with the frame; each frame read
+// back off the server is a whole paint's bytes, at whole and fractional scales and interface zooms, left and right,
+// with requests pending at the move, and across a resize. The scene is plain rectangles, on whole pixels and, at a
+// fractional scale or zoom, inside them: the lanes' sides fall inside a pixel, so the half pixel at a scaled edge is
+// painted and not moved. Their top and bottom lie on whole pixels at every scale here: where a view's edge inside a
+// pixel is crossed by an edge drawn inside the view (the playhead), Skia draws the pixel where they cross a level off
+// a whole paint's under a clip one pixel from that edge - a plain request does it too, with no move (redraw.md, "What
+// is not promised").
+
+/** A timeline's lanes: clips scrolled by whole pixels of the lanes, and a playhead standing at one column. */
+class Lanes final : public view::View
+{
+  public:
+    int scroll{0};    ///< how far the clips have scrolled left, in the lanes' pixels
+    int playhead{57}; ///< the playhead's column, in the lanes' pixels
+    int lit{-1};      ///< the clip drawn lit; none where negative
+
+    void Paint(gfx::Canvas &c) override
+    {
+        c.SetColor(Color(0xff303438u));
+        c.FillRect(LocalBounds());
+        static constexpr std::uint32_t kClips[] = {0xffc08040u, 0xff40c080u, 0xff4080c0u, 0xffc0c040u, 0xff8040c0u};
+        for (int clip = 0; clip < 60; ++clip)
+        {
+            c.SetColor(Color(clip == lit ? 0xffffffffu : kClips[clip % 5]));
+            c.FillRect(ClipPlace(clip));
+        }
+        c.SetColor(Color(0xffff4040u));
+        c.FillRect(RectI{playhead, 0, 2, height()});
+    }
+
+    RectI ClipPlace(int clip) const
+    {
+        return RectI{clip * 13 - scroll, 4 + (clip % 3) * 21, 9, 17};
+    }
+
+    /** The clips scrolled `step` pixels left (right where negative): moved where the window takes it, with the
+        playhead asked for where it stands and where its pixels went; all painted again where it declines.
+        @return  true where the window took the move */
+    bool Scroll(int step)
+    {
+        const bool is_moved = MovePixels(LocalBounds(), gfx::PointF{static_cast<float>(-step), 0.0f});
+        scroll += step;
+        if (!is_moved)
+        {
+            Repaint();
+            return false;
+        }
+        Repaint({playhead, 0, 2, height()});
+        Repaint({playhead - step, 0, 2, height()});
+        return true;
+    }
+};
+
+/** An app's window at `scale` showing, through an interface zoom of `zoom`, the lanes with a toast over them. */
+class MoveFixture
+{
+  public:
+    MoveFixture(float scale_now, float zoom)
+        : scale(scale_now), root(kGround), content(0xff181818u), toast(0xffe0e0e0u), zoom_view(content, zoom),
+          top(600, 400)
+    {
+        content.SetBounds({180, 110});
+        lanes.SetBounds({7, 8, 151, 80}); // its sides inside a pixel at a fractional scale; top and bottom on one
+        toast.SetBounds({100, 60, 30, 12});
+        content.AddChild(lanes);
+        content.AddChild(toast);
+        zoom_view.SetBounds(gfx::RectF{3.0f, 4.0f, 180.0f * zoom, 110.0f * zoom}.SmallestIntegerContainer());
+        root.AddChild(zoom_view);
+    }
+
+    ~MoveFixture()
+    {
+        child.reset();
+        if (display != nullptr)
+        {
+            XCloseDisplay(display);
+        }
+    }
+
+    bool Start()
+    {
+        auto loop = std::make_unique<TurnedLoop>();
+        turns     = loop.get();
+        child     = window::CreateChildWindow(top.Parent(), root, kWidth, kHeight, scale, std::move(loop));
+        EXPECT_NE(child, nullptr);
+        if (child == nullptr)
+        {
+            return false;
+        }
+        top.Show(true);
+        display = XOpenDisplay(nullptr);
+        EXPECT_NE(display, nullptr);
+        EXPECT_TRUE(TurnUntil([&] { return child->IsVisibleOnScreen() && child->RedrawCountsNow().frames > 0; }));
+        Settle();
+        return display != nullptr;
+    }
+
+    bool TurnUntil(const std::function<bool()> &done)
+    {
+        for (int i = 0; i < 300 && !done(); ++i)
+        {
+            turns->Turn();
+        }
+        return done();
+    }
+
+    void Settle()
+    {
+        for (int quiet = 0; quiet < 15;)
+        {
+            const auto before = child->RedrawCountsNow().frames;
+            turns->Turn();
+            quiet = child->RedrawCountsNow().frames == before ? quiet + 1 : 0;
+        }
+    }
+
+    ::Window ChildWindow() const
+    {
+        ::Window   tree_root = 0, tree_parent = 0, *children = nullptr;
+        unsigned   count    = 0;
+        const auto toplevel = static_cast<::Window>(reinterpret_cast<std::uintptr_t>(top.Parent()));
+        XQueryTree(display, toplevel, &tree_root, &tree_parent, &children, &count);
+        const ::Window found = count > 0 ? children[0] : 0;
+        if (children != nullptr)
+        {
+            XFree(children);
+        }
+        return found;
+    }
+
+    /** Whether the window on the server shows what a whole paint of the tree draws now at the window's scale, byte for
+        byte in each color channel. */
+    ::testing::AssertionResult ScreenIsAWholePaint() const
+    {
+        const RectI pixels = window::DevicePixels(root.LocalBounds(), scale);
+        SkBitmap    whole;
+        whole.allocPixels(SkImageInfo::MakeN32Premul(pixels.width(), pixels.height()));
+        whole.eraseColor(SK_ColorTRANSPARENT);
+        sk_sp<SkSurface> surface = SkSurfaces::WrapPixels(whole.info(), whole.getPixels(), whole.rowBytes());
+        const RectI      all[]   = {root.LocalBounds()};
+        window::PaintRectangles(*surface, const_cast<Plate &>(root), scale, all, false);
+        XSync(display, False);
+        XImage *screen = XGetImage(display, ChildWindow(), 0, 0, static_cast<unsigned>(pixels.width()),
+                                   static_cast<unsigned>(pixels.height()), AllPlanes, ZPixmap);
+        if (screen == nullptr)
+        {
+            return ::testing::AssertionFailure() << "the window could not be read";
+        }
+        for (int y = 0; y < pixels.height(); ++y)
+        {
+            for (int x = 0; x < pixels.width(); ++x)
+            {
+                const unsigned long got  = XGetPixel(screen, x, y) & 0xffffffUL;
+                const unsigned long want = static_cast<unsigned long>(whole.getColor(x, y)) & 0xffffffUL;
+                if (got != want)
+                {
+                    XDestroyImage(screen);
+                    return ::testing::AssertionFailure()
+                           << "pixel " << x << "," << y << " is " << std::hex << got << ", a whole paint's " << want;
+                }
+            }
+        }
+        XDestroyImage(screen);
+        return ::testing::AssertionSuccess();
+    }
+
+    float                                scale;
+    Plate                                root;
+    Plate                                content;
+    Lanes                                lanes;
+    Plate                                toast;
+    view::ZoomView                       zoom_view;
+    test::TestHostWindow                 top;
+    TurnedLoop                          *turns{nullptr};
+    std::unique_ptr<window::ChildWindow> child;
+    Display                             *display{nullptr};
+};
+
+/** A window scale, an interface zoom and a step that is a whole number of the window's pixels at both. */
+struct MoveCase
+{
+    float scale;
+    float zoom;
+    int   step;
+};
+
+const MoveCase kMoveCases[] = {{1.0f, 1.0f, 3}, {1.5f, 1.0f, 2}, {1.0f, 1.5f, 2}, {1.25f, 1.5f, 8}, {2.0f, 1.0f, 1}};
+
+std::string Named(const MoveCase &c)
+{
+    return "scale " + std::to_string(c.scale) + ", zoom " + std::to_string(c.zoom);
+}
+
+TEST(RedrawWindow, AMovedFrameOnTheScreenIsAWholePaintLeftAndRight)
+{
+    for (const MoveCase &c : kMoveCases)
+    {
+        MoveFixture f(c.scale, c.zoom);
+        START_OR_RETURN(f);
+        f.child->SetRedraw({window::Redraw::kRectangles, 0});
+        f.Settle();
+        const window::RedrawCounts start = f.child->RedrawCountsNow();
+        for (int frame = 0; frame < 10; ++frame)
+        {
+            ASSERT_TRUE(f.lanes.Scroll(frame < 5 ? c.step : -c.step)) << Named(c);
+            f.Settle();
+            ASSERT_TRUE(f.ScreenIsAWholePaint()) << Named(c) << ", frame " << frame;
+        }
+        const window::RedrawCounts after = f.child->RedrawCountsNow();
+        EXPECT_EQ(after.moves - start.moves, 10u) << Named(c);
+        EXPECT_GT(after.moved_pixels, start.moved_pixels) << Named(c);
+        const RectI window_pixels = window::DevicePixels(f.root.LocalBounds(), c.scale);
+        EXPECT_LT(after.pixels - start.pixels,
+                  10u * static_cast<std::uint64_t>(window_pixels.width() * window_pixels.height()) / 2u)
+            << "strips, the playhead and the toast painted, not the lanes: " << Named(c);
+    }
+}
+
+TEST(RedrawWindow, AMoveWithRequestsPendingIsAWholePaint)
+{
+    // A clip lit and the toast changed before the lanes move in the same frame: owed again where their pixels went,
+    // and where they are.
+    for (const MoveCase &c : {MoveCase{1.5f, 1.0f, 2}, MoveCase{1.0f, 1.5f, 2}, MoveCase{1.25f, 1.5f, 8}})
+    {
+        MoveFixture f(c.scale, c.zoom);
+        START_OR_RETURN(f);
+        f.child->SetRedraw({window::Redraw::kRectangles, 0});
+        f.Settle();
+        for (int frame = 0; frame < 4; ++frame)
+        {
+            f.lanes.lit = 3 + frame;
+            f.lanes.Repaint(f.lanes.ClipPlace(2 + frame));
+            f.lanes.Repaint(f.lanes.ClipPlace(3 + frame));
+            f.toast.SetColorValue(0xffe0e0e0u - static_cast<std::uint32_t>(frame) * 0x101010u);
+            f.toast.Repaint();
+            ASSERT_TRUE(f.lanes.Scroll(frame % 2 == 0 ? c.step : -2 * c.step)) << Named(c);
+            f.Settle();
+            ASSERT_TRUE(f.ScreenIsAWholePaint()) << Named(c) << ", frame " << frame;
+        }
+    }
+}
+
+TEST(RedrawWindow, AMoveFollowedByAResizeIsAWholePaint)
+{
+    MoveFixture f(1.0f, 1.5f);
+    START_OR_RETURN(f);
+    f.child->SetRedraw({window::Redraw::kRectangles, 0});
+    f.Settle();
+    // A move owed and the window resized before it is painted: the move is let go, the window painted whole.
+    window::RedrawCounts before = f.child->RedrawCountsNow();
+    ASSERT_TRUE(f.lanes.Scroll(2));
+    f.root.SetBounds({260, 170});
+    f.child->SetScale(1.5f);
+    f.scale = 1.5f;
+    f.Settle();
+    EXPECT_EQ(f.child->RedrawCountsNow().moves, before.moves) << "a whole paint moves nothing";
+    ASSERT_TRUE(f.ScreenIsAWholePaint()) << "the move owed, then the resize";
+    // A move painted, then a resize: the next frame is whole, and moves go on after it.
+    before = f.child->RedrawCountsNow();
+    ASSERT_TRUE(f.lanes.Scroll(4)) << "4 pixels of the lanes at 1.5 times 1.5 is 9 of the window's";
+    f.Settle();
+    EXPECT_EQ(f.child->RedrawCountsNow().moves, before.moves + 1);
+    f.root.SetBounds({240, 160});
+    f.child->SetScale(1.25f);
+    f.scale = 1.25f;
+    f.Settle();
+    ASSERT_TRUE(f.ScreenIsAWholePaint()) << "the move painted, then the resize";
+    ASSERT_TRUE(f.lanes.Scroll(-8)) << "8 pixels of the lanes at 1.5 times 1.25 is 15 of the window's";
+    f.Settle();
+    ASSERT_TRUE(f.ScreenIsAWholePaint()) << "a move after the resize";
+}
+
+TEST(RedrawWindow, AWindowNotAskedDeclinesAMoveAndPaintsAsBefore)
+{
+    MoveFixture f(1.0f, 1.0f);
+    START_OR_RETURN(f);
+    const window::RedrawCounts before = f.child->RedrawCountsNow();
+    EXPECT_FALSE(f.lanes.Scroll(3)) << "a window keeping one rectangle declines, and the lanes paint";
+    f.Settle();
+    const window::RedrawCounts after = f.child->RedrawCountsNow();
+    EXPECT_EQ(after.moves, 0u);
+    EXPECT_EQ(after.frames - before.frames, 1u);
+    ASSERT_TRUE(f.ScreenIsAWholePaint());
+    f.child->SetRedraw({window::Redraw::kRectangles, 0});
+    f.Settle();
+    EXPECT_FALSE(f.lanes.MovePixels(f.lanes.LocalBounds(), gfx::PointF{0.5f, 0.0f})) << "half a pixel";
+}
+
+TEST(RedrawWindow, TheOwnCheckHoldsEachMovedFrameToAWholePaint)
+{
+    MoveFixture f(1.5f, 1.0f);
+    START_OR_RETURN(f);
+    f.child->SetRedraw({window::Redraw::kRectangles, 1});
+    f.Settle();
+    for (int frame = 0; frame < 6; ++frame)
+    {
+        ASSERT_TRUE(f.lanes.Scroll(frame < 3 ? 2 : -2));
+        f.Settle();
+    }
+    const window::RedrawCounts counts = f.child->RedrawCountsNow();
+    EXPECT_EQ(counts.moves, 6u);
+    EXPECT_GE(counts.moved_checked_frames, 6u);
+    EXPECT_EQ(counts.moved_unlike_frames, 0u) << "the raster's moved pixels are a whole paint's";
+    EXPECT_EQ(counts.moved_most_levels, 0);
+    EXPECT_EQ(counts.unasked_frames, 0u) << "the move counts as asked for";
+}
+
+TEST(RedrawWindow, TheOwnCheckCountsAMovedFrameUnlikeAWholePaint)
+{
+    // The lanes move without asking for the playhead, which stands: its old pixels go with the move and smear.
+    MoveFixture f(1.0f, 1.0f);
+    START_OR_RETURN(f);
+    f.child->SetRedraw({window::Redraw::kRectangles, 1});
+    f.Settle();
+    ASSERT_TRUE(f.lanes.MovePixels(f.lanes.LocalBounds(), gfx::PointF{-6.0f, 0.0f}));
+    f.lanes.scroll += 6;
+    f.Settle();
+    const window::RedrawCounts counts = f.child->RedrawCountsNow();
+    EXPECT_GE(counts.moved_unlike_frames, 1u);
+    EXPECT_GT(counts.moved_most_levels, 30);
+    EXPECT_EQ(counts.last_moved_unlike, (RectI{3 + 7 + 57 - 6, 4 + 8, 8, 80}))
+        << "from the playhead's last pixels, moved 6 left, to where it stands and was not painted";
 }
 } // namespace

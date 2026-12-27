@@ -10,8 +10,8 @@
 
 set(skia_url "https://github.com/JetBrains/skia-pack/releases/download/${RECKLESS_SKIA_TAG}/Skia-${RECKLESS_SKIA_TAG}")
 
-# The two licences of what a module links that the pack does not carry, for a product's third-party notices (its script
-# reads them from here): Skia's own, from the source tree of the commit the pack was built from, which its colour
+# The two licenses of what a module links that the pack does not carry, for a product's third-party notices (its script
+# reads them from here): Skia's own, from the source tree of the commit the pack was built from, which its color
 # management, skcms, shares; and the Chromium source tree's, at the revision the zlib commit Skia's DEPS names was
 # copied from, which governs the SIMD routines in that zlib. Each a single file at its pinned commit, with its hash, not
 # extracted.
@@ -158,6 +158,13 @@ if(RECKLESS_TOOLKIT_BUILD_TESTS)
         RECKLESS_ASSETS_DIR="${RECKLESS_TOOLKIT_DIR}/assets")
     add_test(NAME list_text_views COMMAND reckless_list_text_views_test)
 
+    # A menu note (view/Menu.h) painted on Skia: its text's contrast with the menu's fill measured from the pixels.
+    add_executable(reckless_menu_notes_test tests/test_menu_notes.cpp)
+    target_link_libraries(reckless_menu_notes_test PRIVATE reckless_gfx_skia reckless_common_panel
+                                                           reckless_warnings GTest::gtest_main)
+    target_compile_definitions(reckless_menu_notes_test PRIVATE RECKLESS_ASSETS_DIR="${RECKLESS_TOOLKIT_DIR}/assets")
+    add_test(NAME menu_notes COMMAND reckless_menu_notes_test)
+
     # The two promises of a window that paints a list of rectangles (window/RegionPaint.h, window/RetainedPicture.h),
     # held with no window at four scales: every pixel of every rectangle painted and none outside, and the views'
     # requests checked against two whole paints.
@@ -172,11 +179,19 @@ if(RECKLESS_TOOLKIT_BUILD_TESTS)
     target_link_libraries(reckless_redraw_check_test PRIVATE reckless_gfx_skia reckless_window_headers reckless_warnings
                                                              GTest::gtest_main)
     add_test(NAME redraw_check COMMAND reckless_redraw_check_test)
+
+    # A view's move of its kept pixels (View::MovePixels, window/PixelMove.h), with no window: the move in a surface's
+    # pixels, and a RetainedPicture scrolled left and right at whole and fractional scales and interface zooms, each
+    # moved frame the same bytes as a whole paint.
+    add_executable(reckless_pixel_move_test tests/test_pixel_move.cpp)
+    target_link_libraries(reckless_pixel_move_test PRIVATE reckless_gfx_skia reckless_window_headers reckless_warnings
+                                                           GTest::gtest_main)
+    add_test(NAME pixel_move COMMAND reckless_pixel_move_test)
 endif()
 
 # The child window that shows a panel in a host's window on Skia (window/: an NSView on macOS, an HWND on Windows, an
 # X11 window on the host's run loop on Linux). reckless_window_api is its header alone, for an adapter - the window's
-# headers (reckless_window_headers: the shell, which offers the machine's licence and the update check) with the
+# headers (reckless_window_headers: the shell, which offers the machine's license and the update check) with the
 # canvas on Skia; reckless_window the window compiled once, for the tools; a plug-in module takes the window through
 # reckless_module_window().
 add_library(reckless_window_api INTERFACE)
@@ -197,7 +212,9 @@ else()
     # libXpresent and libXrandr, the display's clock (window/linux/DisplayClockLinux.h), are opened by name at run time
     # and never linked; only their headers are needed, and a build without them has no clock. dlopen is libc's from
     # glibc 2.34, libdl's before it.
-    set(reckless_window_system X11::X11 ${CMAKE_DL_LIBS})
+    # libXext carries MIT-SHM, which the CPU raster is put on screen with (window/linux/SharedRaster.h); the window
+    # keeps XPutImage where the server cannot read it, but the library is linked.
+    set(reckless_window_system X11::X11 X11::Xext ${CMAKE_DL_LIBS})
 endif()
 # The platform's libraries ride on the window's interface, linked here, where X11's imported target was found: a
 # module takes the window from its own directory (reckless_module_window), where that target is not known.
@@ -214,12 +231,13 @@ set_target_properties(reckless_window PROPERTIES POSITION_INDEPENDENT_CODE ON CX
 # The GPU back end a product links to have its window drawn on the GPU (window/GpuDrawingBackend.h,
 # ChildWindow::SetDrawing, docs/window/gpu-drawing.md): on Windows Skia's Ganesh on WGL, on macOS Ganesh on Metal,
 # elsewhere none yet. A library of its own because Ganesh is about 1.8 MB of a binary and makes opengl32.dll a library
-# the binary loads as it starts (Legion5i, 2026-11-07): a product that never asks - every plug-in, loaded into a host's
-# process - links the window alone and carries none of it. Ganesh's GL is compiled into the pack's skia.lib beside its
-# Direct3D, whose objects it shares a link with, so the link line takes d3d12 and d3dcompiler as well; nothing of either
-# is called, and neither becomes a library the binary loads (dxgi is not needed at all). On macOS the pack's libskia.a
-# carries Ganesh's Metal in both slices, and the back end takes Metal itself - which only a binary linking it then
-# names, as the window's suite holds with otool - and QuartzCore, whose CAMetalLayer the frames are presented in.
+# the binary loads as it starts (a Lenovo laptop, 2026-11-07): a product that never asks - every plug-in, loaded into a
+# host's process - links the window alone and carries none of it. Ganesh's GL is compiled into the pack's skia.lib
+# beside its Direct3D, whose objects it shares a link with, so the link line takes d3d12 and d3dcompiler as well;
+# nothing of either is called, and neither becomes a library the binary loads (dxgi is not needed at all). On macOS the
+# pack's libskia.a carries Ganesh's Metal in both slices, and the back end takes Metal itself - which only a binary
+# linking it then names, as the window's suite holds with otool - and QuartzCore, whose CAMetalLayer the frames are
+# presented in.
 if(WIN32)
     add_library(reckless_window_gpu STATIC "${RECKLESS_TOOLKIT_DIR}/window/win/GpuDrawingWin.cpp"
                                          "${RECKLESS_TOOLKIT_DIR}/window/GpuSurfacePresenter.cpp")
@@ -319,6 +337,34 @@ if(RECKLESS_TOOLKIT_BUILD_TESTS)
         set_tests_properties(redraw_window PROPERTIES LABELS window RESOURCE_LOCK display TIMEOUT 30)
     endif()
 
+    # The child window kept on a list of rectangles on macOS (tests/test_redraw_window_mac.mm): the same rows, each run
+    # twice. The Offscreen suite puts the window's view in a view that is in no window and draws it as AppKit would, so
+    # nothing reaches a screen and it runs with the suites that open no window; the OnScreen suite is the same rows in
+    # a window on the display, AppKit asking for the draw, so it is a window suite.
+    if(APPLE)
+        add_executable(reckless_redraw_window_test tests/test_redraw_window_mac.mm)
+        target_link_libraries(reckless_redraw_window_test PRIVATE reckless_window reckless_test_host_window
+                                                                  reckless_warnings GTest::gtest_main)
+        target_compile_options(reckless_redraw_window_test PRIVATE -fobjc-arc)
+        add_test(NAME redraw_window_offscreen COMMAND reckless_redraw_window_test
+                                                      --gtest_filter=RedrawWindowMacOffscreen.*)
+        set_tests_properties(redraw_window_offscreen PROPERTIES TIMEOUT 30)
+        add_test(NAME redraw_window COMMAND reckless_redraw_window_test --gtest_filter=RedrawWindowMacOnScreen.*)
+        set_tests_properties(redraw_window PROPERTIES LABELS window RESOURCE_LOCK display TIMEOUT 30)
+    endif()
+
+    # The child window's raster put on screen through MIT-SHM (tests/test_shared_raster.cpp), on Linux under xvfb-run:
+    # the pixels read back through the segment and with it forced off, a resize, the wait for the server's completion
+    # and a segment the server cannot attach; and the frame reaching the window in one copy
+    # (window/linux/FramePixmap.h), as the server's DAMAGE extension reports it through libXdamage, opened by name.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(reckless_shared_raster_test tests/test_shared_raster.cpp)
+        target_link_libraries(reckless_shared_raster_test PRIVATE reckless_window reckless_test_host_window
+                                                                  reckless_warnings GTest::gtest_main ${CMAKE_DL_LIBS})
+        add_test(NAME shared_raster COMMAND reckless_shared_raster_test)
+        set_tests_properties(shared_raster PROPERTIES LABELS window RESOURCE_LOCK display TIMEOUT 60)
+    endif()
+
     # The child window drawn on the GPU (tests/test_gpu_window.cpp), apart from the window's own suite because it links
     # the GPU's back end, which that suite must not: it holds a window that carries none of it. On Windows, a known
     # frame drawn on the GPU and read back off the canvas and off the screen, at other scales, through a lost GPU and
@@ -347,6 +393,22 @@ if(RECKLESS_TOOLKIT_BUILD_TESTS)
     if(RECKLESS_WINDOW_GPU_EGL)
         # Linux's half holds that the back end it links is EGL's, and loads libEGL (the window suite's control).
         target_compile_definitions(reckless_gpu_window_test PRIVATE RECKLESS_GPU_EGL)
+        # Its partial-present cases make a GL context of their own through EGL, on swap chains of their own, and a
+        # presenter straight from the back end (GpuPresenterLinux.h) to measure its present alone.
+        target_include_directories(reckless_gpu_window_test SYSTEM PRIVATE "${RECKLESS_EGL_INCLUDE_DIR}")
+        target_include_directories(reckless_gpu_window_test PRIVATE "${RECKLESS_TOOLKIT_DIR}/window/linux")
+        # The same suite again with a software GL named (RECKLESS_GPU_DRAWING=software, window/GpuDrawing.h) and Mesa
+        # told to give llvmpipe, so that on a machine with no GPU - CI's runners, under Xvfb - the context, the surface,
+        # the frame, the readback, the loss handling and the comparison with the CPU raster all run, where the test
+        # above skips them with the window's reason. It proves the code path, not a driver and not a speed. On a
+        # machine whose EGL is not Mesa's (NVIDIA's ignores LIBGL_ALWAYS_SOFTWARE, and glvnd fixes its vendor at the
+        # process's first EGL call) the cases that need llvmpipe skip: start the test with
+        # __EGL_VENDOR_LIBRARY_FILENAMES set to Mesa's vendor file to run them. Not under the sanitizers
+        # (.github/workflows/build.yml): Mesa's and LLVM's own code is not ours to run under them, nothing suppressed.
+        add_test(NAME gpu_window_software COMMAND reckless_gpu_window_test)
+        set_tests_properties(gpu_window_software PROPERTIES
+            LABELS window RESOURCE_LOCK display TIMEOUT 40
+            ENVIRONMENT "RECKLESS_GPU_DRAWING=software;LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")
     endif()
 endif()
 

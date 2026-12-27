@@ -17,8 +17,37 @@ Jobs:
 
 - `changes`: the commits' identity, `check-docs.py --tracked`, and whether code changed.
 - `linux`: gcc, every suite, the device suite with `RECKLESS_AUDIO_REQUIRE=ALSA,JACK` after
-  `tools/audio-test-devices.sh` wherever the kernel has sound, the window suites under `xvfb-run` with
-  `RECKLESS_REQUIRE_WINDOW`.
+  `tools/audio-test-devices.sh` wherever the kernel has sound, the window suites under `tools/ci/with-display.sh`
+  (`xvfb-run`) with `RECKLESS_REQUIRE_WINDOW`.
+  The GPU window's suite then runs a second time, `gpu_window_software`, with a software GL named
+  (`RECKLESS_GPU_DRAWING=software`) and `RECKLESS_REQUIRE_GPU=1`, on Mesa's llvmpipe under the same Xvfb, which the
+  `cpp` action makes sure the runner has (`libegl-mesa0`, `libgl1-mesa-dri`; a missing `50_mesa.json` vendor file stops
+  the job with the apt line). The first run skips the GPU cases with the window's reason on these runners; this one runs
+  them, and its first failure is a runner that gave no llvmpipe. **What it reaches**: the EGL back end's whole path -
+  the display and device probes, config, context, surface, Skia's context, the frame, the readback, the loss handling
+  and the fallback - on a software device, and the partial present at llvmpipe's one age, 1, through the window, with
+  older back buffers on swap chains of the suite's own
+  ([window/gpu-drawing.md](window/gpu-drawing.md#presenting-only-what-changed)).
+  **What it cannot**: a driver's own behavior (NVIDIA's and Intel's EGL, the robust-context reset on real hardware,
+  `EGL_EXT_buffer_age`'s rotation on a real swap chain, a swap that puts only its damage), a speed, and the
+  Windows and macOS back ends (the hosted Windows image's GL is Windows' own 1.1, which `kGlTooOld` refuses; macOS's
+  runs on the images' Metal in the macOS job). None of `window/` is in the coverage job's filter, so none of this is
+  counted in a percentage, and no floor holds them. Measured once with `gcovr` over a local build of the one suite
+  (x86-64 Linux, Mesa 25.2.8 llvmpipe, 2026-12-11): `window/linux/GpuDrawingLinux.cpp` 171 of 209 lines (81 %) and
+  `window/GpuSurfacePresenter.cpp` 48 of 66 (73 %); the lines left are the refusals of an EGL with no extension, a
+  failed query or a failed allocation, and the robust-context reset, which a real driver gives.
+  The window suites also include `shared_raster` (`skia/tests/test_shared_raster.cpp`): the CPU raster put through
+  MIT-SHM on Xvfb, which offers the extension, read back pixel for pixel, with the same frame through `XPutImage`
+  (`RECKLESS_X_SHM=off`), a resize, the wait for the completion event and a refused attach ([shared-memory.md](window/shared-memory.md)); the `cpp` action installs `libxext-dev` for it. What it cannot reach: a server that is
+  remote or runs as another user, one with no MIT-SHM, a real X server's and a compositor's timing, and so the speed.
+  None of it is in the coverage job's filter either.
+- `sanitizers`: gcc 13 at `-O2` with `-fsanitize=address,undefined -fno-omit-frame-pointer` on every compile and link,
+  the toolkit's `-Werror` warnings on its own targets, every target built, every suite run except the device suite
+  (`audio_devices`, which needs real devices), the window suites under `tools/ci/with-display.sh` but
+  `gpu_window_software` (Mesa's and LLVM's own code would run under the sanitizers with nothing suppressed).
+  `ASAN_OPTIONS` and `UBSAN_OPTIONS` make any report fail the run, and nothing is suppressed. UBSan's `vptr` check
+  alone is off: the prebuilt Skia has no RTTI, so the check cannot link. It catches what only a sanitizer build raises,
+  as #177's false `-Warray-bounds` in `JackDevice.cpp` was.
 - `windows`: MSVC, `RECKLESS_AUDIO_REQUIRE=ASIO` on the SDK fetched by name and hash.
 - `macos`: universal arm64 and x86_64, every binary read with `lipo` and `vtool` for both slices and the 13.3 floor,
   `RECKLESS_AUDIO_REQUIRE=CoreAudio`, `RECKLESS_REQUIRE_WINDOW`.

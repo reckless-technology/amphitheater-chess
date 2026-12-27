@@ -10,7 +10,7 @@ machine with speakers can test.
 
 ## What it holds
 
-For each API the build carries, and any the run requires that it lacks (one parameterised instance per API, named after it):
+For each API the build carries, and any the run requires that it lacks (one parameterized instance per API, named after it):
 
 | test | what it judges |
 |---|---|
@@ -33,7 +33,7 @@ For each API the build carries, and any the run requires that it lacks (one para
 | `MidiInputs.CarryWhatACoreMidiSourceSendsButWhatTheCoresIgnore` | macOS alone, through CoreMIDI (`audio/mac/CoreMidi.cpp`): a virtual source of the test's own on MIDI 1.0's protocol (`devices/MidiSourceMac.cpp`) listed by its name, a name that is nowhere refused, and Universal MIDI Packets sent to it - a note on and off, a controller and a pitch bend arriving as their MIDI 1.0 bytes on the index the input was opened under, system exclusive, timing clock and active sensing left out, nothing after `CloseAll`. Skipped where CoreMIDI makes no source, failed there when CoreAudio is required. |
 | `MidiOutputs.LeaveThroughTheSequencerWithinAMillisecondOfTheirTimesInTheirOrder` | Linux alone, through ALSA's sequencer: a sequencer client of the test's own with a port that can be written to, listed among the outputs and found by its name with other numbers after it; the system's own clients listed neither way; thirty messages sent latest first for times ahead, two for one time and one for a time already past, read back as they arrive, in the order of their times, two of one time in the order sent, each no more than a millisecond after its time (the one for a time past, a poll period and a millisecond); system exclusive refused; messages handed to the kernel's queue and the output closed before their time, none arriving after `CloseAll`. Only the test's own port is connected to. Skipped where the kernel has no sequencer, failed there when ALSA is required. |
 | `MidiOutputs.TheSequencersQueueClockKeepsToTheSteadyClock` | Linux alone: a sequencer queue of the test's own, its zero on the steady clock measured at the start and `RECKLESS_MIDI_CLOCK_SECONDS` later (3 by default), moving no more than 100 us - what the ALSA output's one measurement at its open rests on. Over 60 s on an x86-64 desktop, 2026-11-28, it moved 0.7 us. |
-| `MidiOutputs.LeaveThroughCoreMidiWithinAMillisecondOfTheirTimesInTheirOrder` | macOS alone, through CoreMIDI: a virtual destination of the test's own (`devices/MidiSourceMac.cpp`) listed by its name and opened as an output, and the same messages as the ALSA test sent and judged, each by the later of its arrival and the time its packet is stamped for. Real hardware is held to the ALSA test's bars. A hosted runner, whose CoreAudio test device is the virtual machine's and so scheduler-timed (`TestDevice::is_scheduler_timed`, decided by the CoreAudio rig), is held to: every message, in order, none more than a millisecond early, the median within a millisecond after its time and none more than 50 ms; and to nothing after the close only when the close began before the first later message's time, a message counting as after it only when it came more than 50 ms after `CloseAll` returned. The table says which bars were applied. On a hosted macOS runner, Apple silicon, 2026-11-28: run 1, 27 stamped messages 39 to 151 µs late and none after the close; run 2, a median of 95 µs, the latest 7.9 ms (the message sent for a time past), two more over a millisecond, and 8 read after the close. Only the test's own destination is sent to. Skipped where CoreMIDI makes no destination, failed there when CoreAudio is required. |
+| `MidiOutputs.LeaveThroughCoreMidiWithinAMillisecondOfTheirTimesInTheirOrder` | macOS alone, through CoreMIDI: a virtual destination of the test's own (`devices/MidiSourceMac.cpp`) listed by its name and opened as an output, and the same messages as the ALSA test sent and judged, each by the later of its arrival and the time its packet is stamped for. Real hardware is held to the ALSA test's bars. A hosted runner, whose CoreAudio test device is the virtual machine's and so scheduler-timed (`TestDevice::is_scheduler_timed`, decided by the CoreAudio rig), is held to: every message, in order, none more than a millisecond early, the median within a millisecond more than that of a thread of the test's own waking at the same times (what the machine makes of any thread: a shared host has made a whole run's median 1.6 ms late, #129) and none more than 50 ms; and to nothing after the close only when the close began before the first later message's time, a message counting as after it only when it came more than 50 ms after `CloseAll` returned. The table says which bars were applied. On a hosted macOS runner, Apple silicon, 2026-11-28: run 1, 27 stamped messages 39 to 151 µs late and none after the close; run 2, a median of 95 µs, the latest 7.9 ms (the message sent for a time past), two more over a millisecond, and 8 read after the close. Only the test's own destination is sent to. Skipped where CoreMIDI makes no destination, failed there when CoreAudio is required. |
 | `MidiOutputs.RefuseANameThatIsNowhereAPortOutOfRangeAndAPortNotOpen` | Every platform's back end, nothing opened: the outputs listed, a name that is nowhere refused with the error naming it, port numbers past the table refused, and a Send to each port not open refused. |
 
 Every test prints the table it judges.
@@ -143,8 +143,8 @@ while the binary loads; a driver is created later with `CoCreateInstance`. A CI 
 process at the System integrity level - a service's, as the runners' are - is not given COM's per-user classes. So
 `devices/AsioRig.cpp` registers the driver for its own process alone:
 
-- **The registry, seen through views.** In the C runtime's library initialisation segment (`#pragma init_seg(lib)`),
-  which runs before every ordinary static initialiser and so before the back end's driver list is built, the binary loads an
+- **The registry, seen through views.** In the C runtime's library initialization segment (`#pragma init_seg(lib)`),
+  which runs before every ordinary static initializer and so before the back end's driver list is built, the binary loads an
   application hive (`RegLoadAppKey`: a hive file in the temporary folder, private to the process, needing no privilege),
   writes into it the test driver's entries - and, copied beside them, the machine's own drivers' entries, so a person's
   interface still lists - and points `HKEY_LOCAL_MACHINE` and `HKEY_CLASSES_ROOT` at it for this process with
@@ -243,13 +243,13 @@ configuration to read and that no package brings the module to. **Anywhere else 
 self-hosted machine or a desk that should have test devices and cannot is a machine to fix, not a job to pass. A
 kernel whose configuration says it was built with snd-aloop and that still has none fails everywhere, hosted or not.
 
-vst-plugins is private, runs on the organisation's own machines, and is therefore where the suite actually exercises
+vst-plugins is private, runs on the organization's own machines, and is therefore where the suite actually exercises
 a device.
 
 ## Why a case took a minute, while RtAudio served ALSA
 
 A case of this suite measures about a second of stream, and under RtAudio's ALSA it could take fifty times that on the
-CI machines. Measured on reckless-ci-lin-0, 2026-10-24, with gdb and `/proc/<pid>/task/*/wchan` every eight seconds -
+CI machines. Measured on a Linux CI runner, 2026-10-24, with gdb and `/proc/<pid>/task/*/wchan` every eight seconds -
 thirteen consecutive samples, ninety-six seconds, identical:
 
 ```
@@ -267,8 +267,8 @@ already inside `wait_for_avail`), CPU speed, contention between CI jobs, device 
 the rig. WirePlumber holding the loopback card's control device contributed (stopping it took one case from 48.6 s to
 26.3 s) without causing it.
 
-The toolkit's own back end waits in a bounded `poll` instead (above). The same cases on jonny-precision, 2026-10-25,
-RtAudio's ALSA first and the toolkit's after, one binary of each:
+The toolkit's own back end waits in a bounded `poll` instead (above). The same cases on a Dell Precision 5530,
+2026-10-25, RtAudio's ALSA first and the toolkit's after, one binary of each:
 
 | case | RtAudio | the toolkit's |
 |---|---|---|
@@ -291,26 +291,26 @@ is measured on a real card or PipeWire's `default`, never here; the suite's 256 
 
 ## What each runner needs
 
-The pool, checked against the organisation's runner list on 2026-11-15: reckless-ci-lin-0 (carrying a second runner
-service, lin-0-alt), reckless-ci-mac-0, reckless-ci-win-0 (carrying a second service, win-0-b), and jonny-macbook,
+The pool, checked against the organization's runner list on 2026-11-15: a Linux runner (carrying a second runner
+service), a Mac mini runner, a Windows runner (carrying a second service), and a MacBook Pro,
 which carries no default labels and is reached only by `mac-pool`. Two services on one machine share that machine's
 packages and its devices, so each machine is listed once. These are the machines the private consumers' jobs land
 on; the toolkit's own jobs run on GitHub's hosted images, which is why the suite exercises a real device in
 vst-plugins rather than here.
 
-- **reckless-ci-lin-0**: the ALSA and JACK headers, `jackd` (`jackd2`), `setfacl` (`acl`), the
+- **The Linux runner**: the ALSA and JACK headers, `jackd` (`jackd2`), `setfacl` (`acl`), the
   loopback card loaded and its nodes open to the job's user. `tools/audio-test-devices.sh` checks each by name and
-  provides it with the runner's passwordless sudo - lin-0's `runner` is not in the `audio` group, so it gives that user
-  an ACL entry on the loopback card's own nodes, each run, since the nodes are made afresh when the module loads - or
-  stops with the command for a person. The card stays loaded until the machine restarts. **Since lin-2 was removed on
-  2026-11-15 this is the pool's only Linux machine, so its loopback card is the pool's only one**: a device suite has
-  no second card to land on, and a killed run leaves a substream open for the next run to inherit, so
-  `/proc/asound/card*/pcm*/sub0/status` is worth reading before a run rather than after a failure.
-- **reckless-ci-win-0**: nothing - the ASIO test driver registers itself in-process. Its two runner services share
+  provides it with the runner's passwordless sudo - the Linux runner's `runner` user is not in the `audio` group, so it
+  gives that user an ACL entry on the loopback card's own nodes, each run, since the nodes are made afresh when the
+  module loads - or stops with the command for a person. The card stays loaded until the machine restarts. **Since a
+  second Linux runner was removed on 2026-11-15 this is the pool's only Linux machine, so its loopback card is the
+  pool's only one**: a device suite has no second card to land on, and a killed run leaves a substream open for the next
+  run to inherit, so `/proc/asound/card*/pcm*/sub0/status` is worth reading before a run rather than after a failure.
+- **The Windows runner**: nothing - the ASIO test driver registers itself in-process. Its two runner services share
   the one audio device, so two jobs that want it are staged rather than run beside each other.
-- **reckless-ci-mac-0**: nothing - its default output, the Mac mini's speakers, written with silence.
-- **jonny-macbook**: nothing of its own, but it answers `mac-pool`, so a macOS job asking for that label may land
-  here instead of on mac-0 and must not assume the Mac mini's devices.
+- **The Mac mini runner**: nothing - its default output, the Mac mini's speakers, written with silence.
+- **The MacBook Pro**: nothing of its own, but it answers `mac-pool`, so a macOS job asking for that label may land
+  here instead of on the Mac mini and must not assume the Mac mini's devices.
 
 ## The device reservation's suites
 
@@ -382,7 +382,9 @@ moved the same way.
   see "On Linux with an interface" below.
 - **Windows**, inside the Visual Studio developer environment (`CLAUDE.md`'s `VsDevCmd.bat` line): ASIO needs
   nothing. **Windows Audio is tested here and nowhere else**, in both of its modes - on a machine with speakers,
-  headphones or a virtual cable as its default playback device:
+  headphones or a virtual cable as its default playback device. It runs only when asked (naming it in
+  `RECKLESS_AUDIO_REQUIRE`, as below, or naming an endpoint in `RECKLESS_WASAPI_DEVICE`); otherwise it skips, saying
+  it is tested by hand, so a machine with a live endpoint never has CI play through its speakers:
 
   ```
   set RECKLESS_AUDIO_REQUIRE=Windows Audio,Windows Audio (Exclusive Mode)
@@ -402,12 +404,13 @@ moved the same way.
 
 ## On Windows with an interface
 
-CI's Windows runners have no sound at all, so Windows Audio's two modes and ASIO on real hardware are tested by a
+CI never runs Windows Audio, whatever its runner's sound: it skips unless `RECKLESS_WASAPI_DEVICE` is set or
+`RECKLESS_AUDIO_REQUIRE` names it. So Windows Audio's two modes and ASIO on real hardware are tested by a
 person, with the same shape of variables the CoreAudio rig takes (CI sets none of them):
 
 | variable | what it asks for |
 |---|---|
-| `RECKLESS_WASAPI_DEVICE` | the render endpoint, by its name as the back end lists it (`OUT 03-04 (BEHRINGER UMC 1820)`), in place of the default |
+| `RECKLESS_WASAPI_DEVICE` | the render endpoint, by its name as the back end lists it (`OUT 03-04 (BEHRINGER UMC 1820)`), in place of the default; setting it is also what asks for Windows Audio |
 | `RECKLESS_WASAPI_INPUT` | a capture endpoint for the cable to come back on (`IN 01-02 (BEHRINGER UMC 1820)`), which makes the stream duplex across the two in either mode |
 | `RECKLESS_WASAPI_LOOP` | `<output>:<input>`, counted from 1 within those endpoints: `1:1` for a stereo pair cabled to a stereo pair. It needs `RECKLESS_WASAPI_INPUT` - a render endpoint's loopback hears the mixer, not a cable |
 | `RECKLESS_ASIO_DEVICE` | an ASIO driver of the machine's own (`UMC ASIO Driver`) in place of the SDK's sample driver |
@@ -532,9 +535,10 @@ RECKLESS_MIDI_KEYBOARD="Impact LX88+ MIDI1" build/tests/reckless_audio_device_te
 
 The cable carries quiet noise, 30 dB under full scale, on the patched outputs alone; set the inputs' gain so it comes
 back well over the noise floor and well under clipping (about -2 dB through a UMC1820 at its lowest gain). The
-terminal the suite runs in needs the microphone (System Settings, Privacy and Security): an input it is refused records
-exact silence rather than failing, which the loop then fails on. A Mac with its lid shut and a display attached hands
-the built-in microphone's input over as silence too.
+terminal the suite runs in needs the microphone (System Settings, Privacy and Security): refused, the stream opens its
+outputs alone and says so (`StreamFormat::input_access`, toolkit #184), and the loop then has no input to fail on.
+The suite's own tests of that answer the permission with a stand-in, so they never ask the person at the machine. A Mac
+with its lid shut and a display attached hands the built-in microphone's input over as silence too.
 
 Look for, in each run: the loop's delay through the cable against two blocks and the latency the API reports; both
 channels' 64-tap fit at 0.9995 or better; every burst through silence at the first one's delay to a hundredth of a

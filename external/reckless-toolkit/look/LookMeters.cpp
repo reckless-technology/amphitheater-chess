@@ -18,12 +18,12 @@ float Radians(double degrees) noexcept
 }
 
 // The gain-reduction meter's figures and legend, in the artwork's units.
-constexpr float kGainFigureRadius  = 646.0f; ///< the figures' centres (the SVG set their baseline at 630).
+constexpr float kGainFigureRadius  = 646.0f; ///< the figures' centers (the SVG set their baseline at 630).
 constexpr float kGainFigureSize    = 46.0f;  ///< the figures' font size, in artwork units.
 constexpr float kGainLegendSize    = 40.0f;  ///< the legend's font size, in artwork units.
 constexpr float kGainUnitSize      = 30.0f;  ///< the unit's font size, in artwork units.
-constexpr float kGainLegendY       = 546.0f; ///< "GAIN REDUCTION" centre (the SVG's baseline at 560).
-constexpr float kGainUnitY         = 600.0f; ///< "dB" centre (baseline 610).
+constexpr float kGainLegendY       = 546.0f; ///< "GAIN REDUCTION" center (the SVG's baseline at 560).
+constexpr float kGainUnitY         = 600.0f; ///< "dB" center (baseline 610).
 constexpr float kGainLegendKerning = 0.25f;  ///< letter-spacing 10 on 40, as a fraction of the height.
 /** The unit's letter-spacing, half the artwork's 6 on 30: Noto Serif is wider than its Helvetica, and at 0.2 the two
     letters fell apart. */
@@ -31,12 +31,12 @@ constexpr float kGainUnitKerning = 0.1f;
 
 // The level meter's figures and legend (make_level_meter.py's FIGURE_* and LEGEND_*), in the artwork's units:
 // heavier than the gain-reduction meter's, since this meter is shown at 0.45 of its size.
-constexpr float kLevelFigureRadius = 648.0f; ///< the figures' centres, in artwork units.
+constexpr float kLevelFigureRadius = 648.0f; ///< the figures' centers, in artwork units.
 constexpr float kLevelFigureSize   = 58.0f;  ///< the figures' font size, in artwork units.
 constexpr float kLevelLegendSize   = 80.0f;  ///< the legend's font size, in artwork units.
-constexpr float kLevelLegendY      = 594.0f; ///< the legend's centre, in artwork units.
+constexpr float kLevelLegendY      = 594.0f; ///< the legend's center, in artwork units.
 constexpr float kLevelUnitSize     = 44.0f;  ///< "PEAK", under the legend: its font size, in artwork units.
-constexpr float kLevelUnitY        = 664.0f; ///< "PEAK" centre, in artwork units.
+constexpr float kLevelUnitY        = 664.0f; ///< "PEAK" center, in artwork units.
 constexpr float kLevelUnitKerning  = 0.1f;   ///< "PEAK"'s letter-spacing, as a fraction of the height.
 } // namespace
 
@@ -53,7 +53,7 @@ double GainReductionScale::AngleDegrees(double gr_db) noexcept
     return kRestDegrees - 2.0 * kRestDegrees * Position(gr_db);
 }
 
-void GainReductionScale::Paint(gfx::Canvas &c)
+void GainReductionScale::Paint(gfx::Canvas &c, std::string_view legend)
 {
     // Each figure on its tick's ray, turned with it, at the artwork's size; the caption letter-spaced as the
     // artwork's was.
@@ -70,7 +70,7 @@ void GainReductionScale::Paint(gfx::Canvas &c)
                    gfx::Justify::kCentred);
     }
     c.SetFont(gfx::Font(kGainLegendSize).Bold().WithKerning(kGainLegendKerning));
-    c.DrawText("GAIN REDUCTION", kWindow.WithHeight(kGainLegendSize).WithCentre({kPivot.x, kGainLegendY}),
+    c.DrawText(legend, kWindow.WithHeight(kGainLegendSize).WithCentre({kPivot.x, kGainLegendY}),
                gfx::Justify::kCentred);
     c.SetFont(gfx::Font(kGainUnitSize).WithKerning(kGainUnitKerning));
     c.DrawText("dB", kWindow.WithHeight(kGainUnitSize).WithCentre({kPivot.x, kGainUnitY}), gfx::Justify::kCentred);
@@ -102,12 +102,12 @@ void LevelMeterScale::Paint(gfx::Canvas &c, std::string_view legend, std::string
     for (double db : {-30.0, -20.0, -10.0, -3.0, 0.0, 3.0, 6.0})
     {
         const auto radians = static_cast<float>(AngleDegrees(db) * (std::numbers::pi / 180.0));
-        const auto centre  = gfx::PointF(kPivot.x + kLevelFigureRadius * std::sin(radians),
+        const auto center  = gfx::PointF(kPivot.x + kLevelFigureRadius * std::sin(radians),
                                          kPivot.y - kLevelFigureRadius * std::cos(radians));
         const auto figure  = gfx::RoundToInt(db);
         c.SetColor(db > 0.0 ? meter_art::kRed : meter_art::kFaceInk);
         c.DrawText((figure > 0 ? "+" : "") + std::to_string(figure),
-                   gfx::RectF(160.0f, kLevelFigureSize).WithCentre(centre), gfx::Justify::kCentred);
+                   gfx::RectF(160.0f, kLevelFigureSize).WithCentre(center), gfx::Justify::kCentred);
     }
     c.SetColor(meter_art::kFaceInk);
     c.SetFont(gfx::Font(kLevelLegendSize).Bold());

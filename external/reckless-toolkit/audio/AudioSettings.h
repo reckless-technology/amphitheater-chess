@@ -35,6 +35,11 @@ struct AudioSettings
     std::optional<std::vector<int>> key;           ///< the key bus's inputs, from 0; unset for the two after the main's
     std::vector<std::string>        midi_inputs;   ///< the names of the MIDI inputs to open
     std::optional<bool>             mute_input;    ///< whether the input is muted; unset is muted
+    std::optional<bool>             show_levels;   ///< whether the header's IN and OUT bars show; unset is shown
+    std::optional<std::string>
+                        input_file;       ///< a sound file played as the input in place of the device's; unset for live
+    std::optional<bool> input_file_loops; ///< whether that file loops; unset is looping
+    std::optional<bool> input_file_plays; ///< whether that file was playing, not paused; unset is playing
 
     /** Whether every setting is the same, field by field. */
     friend bool operator==(const AudioSettings &, const AudioSettings &) = default;
@@ -42,7 +47,8 @@ struct AudioSettings
 
 /** The settings as the suite's file holds them: a JSON object, a member a setting - "api", "output_device",
     "input_device", "sample_rate", "block_size", "outputs", "inputs" and "key" (arrays of channel indices),
-   "midi_inputs" (an array of names) and "mute_input" - an unset setting no member.
+   "midi_inputs" (an array of names), "mute_input", "show_levels", "input_file" (a path), "input_file_loops" and
+    "input_file_plays" - an unset setting no member.
     @param s  the settings
     @return   the document */
 inline core::json::Value SettingsDocument(const AudioSettings &s)
@@ -101,6 +107,22 @@ inline core::json::Value SettingsDocument(const AudioSettings &s)
     if (s.mute_input)
     {
         document.Set("mute_input", *s.mute_input);
+    }
+    if (s.show_levels)
+    {
+        document.Set("show_levels", *s.show_levels);
+    }
+    if (s.input_file)
+    {
+        document.Set("input_file", *s.input_file);
+    }
+    if (s.input_file_loops)
+    {
+        document.Set("input_file_loops", *s.input_file_loops);
+    }
+    if (s.input_file_plays)
+    {
+        document.Set("input_file_plays", *s.input_file_plays);
     }
     return document;
 }
@@ -170,6 +192,19 @@ inline std::optional<AudioSettings> SettingsOfDocument(const core::json::Value &
     {
         s.mute_input = mute->AsBool();
     }
+    if (const json::Value *levels = document.Find("show_levels"); levels != nullptr && levels->IsBool())
+    {
+        s.show_levels = levels->AsBool();
+    }
+    s.input_file = text("input_file");
+    if (const json::Value *loops = document.Find("input_file_loops"); loops != nullptr && loops->IsBool())
+    {
+        s.input_file_loops = loops->AsBool();
+    }
+    if (const json::Value *plays = document.Find("input_file_plays"); plays != nullptr && plays->IsBool())
+    {
+        s.input_file_plays = plays->AsBool();
+    }
     return s;
 }
 
@@ -178,7 +213,7 @@ inline std::optional<AudioSettings> SettingsOfDocument(const core::json::Value &
     `reckless-technology/amp`) in `~/Library/Application Support` on macOS, `%APPDATA%` on Windows and `~/.config` on
     Linux, no space anywhere in it. Empty when the environment names no home. Not core::UserSettingsFolder, where the
    suite's shared settings go (the window mode, the response folders): that asks the system for the folder on macOS and
-   Windows and honours XDG_CONFIG_HOME on Linux, any of which would take a run with a scratch HOME or APPDATA back to
+   Windows and honors XDG_CONFIG_HOME on Linux, any of which would take a run with a scratch HOME or APPDATA back to
    the person's own files - the one variable that names the folder here is what the suites and a launch's smoke run rely
    on.
     @param plugin_name  the plugin's display name, whose folder name the plugin's own folder is

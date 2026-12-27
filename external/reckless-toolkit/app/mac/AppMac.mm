@@ -5,11 +5,11 @@
 // by stopping the application. Screen points are Cocoa's (y up from
 // the bottom of the main screen); a window's position is handed over as its top left, y down from the top of the main
 // screen, as a JUCE Standalone keeps it, and the places are worked out that way round (WindowPlace.h): a window put
-// back wholly on the screen it is most on, a dialog centred over its owner and kept inside that screen. A dialog is a
+// back wholly on the screen it is most on, a dialog centered over its owner and kept inside that screen. A dialog is a
 // child window of its owner, so it stays over it; the main window is resized by its frame, each size dragged to held to
 // the owner's constraint on its content (windowWillResize), zoomed to the most the constraint allows on the screen
 // (windowWillUseStandardFrame), and each size taken told (windowDidResize). A window opened with full screen allowed
-// goes to a full-screen space of its own, the Mac's own full screen (toggleFullScreen:, its collection behaviour
+// goes to a full-screen space of its own, the Mac's own full screen (toggleFullScreen:, its collection behavior
 // FullScreenPrimary), which its green button, Control-Command-F and the Globe key's F all take it to and back from as
 // every Mac app's do; any other window stays out of every full-screen space (FullScreenAuxiliary), its green button
 // zooming it. The change is AppKit's animation, so it is begun when asked and told when it is done. A terminate
@@ -27,6 +27,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -564,7 +565,7 @@ NSString *KeyEquivalentOf(const Shortcut &shortcut, NSEventModifierFlags &mask)
     return [NSString stringWithCharacters:&key length:1];
 }
 
-/** The style a window of `options` has: titled and closable, minimisable unless a dialog, resizable where it is given
+/** The style a window of `options` has: titled and closable, minimizable unless a dialog, resizable where it is given
     a constraint.
     @param options  the window's options
     @return         the style mask */
@@ -583,13 +584,14 @@ NSWindowStyleMask StyleOf(const WindowOptions &options)
 }
 } // namespace
 
-/** A top-level NSWindow of the app: titled and closable, minimisable unless a dialog, resizable where the owner gives a
+/** A top-level NSWindow of the app: titled and closable, minimizable unless a dialog, resizable where the owner gives a
     constraint, its content view the one the child window is made in. A dialog is a child window of its owner. Made
     by MacPlatform::OpenWindow. Main thread. */
 class MacWindow final : public AppWindow
 {
   public:
-    /** Create the window, put it where it stood, else centred over its owner, else centred on the screen, and show it.
+    /** Create the window, put it where it stood, else centered over its owner, else centered on the screen, and show
+       it.
         @param options  the title, the content's size in points, the owner, the constraint and the callbacks */
     explicit MacWindow(const WindowOptions &options)
         : may_go_full_screen_(options.may_go_full_screen && !options.dialog)
@@ -619,7 +621,7 @@ class MacWindow final : public AppWindow
         else if (options.constrain)
         {
             // Resized by its frame and zoomed, as a JUCE Standalone's window is, but never a full-screen space of its
-            // own: JUCE's window with no maximise button, whose zoom button zooms (windowWillUseStandardFrame).
+            // own: JUCE's window with no maximize button, whose zoom button zooms (windowWillUseStandardFrame).
             window_.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary;
         }
         window_.delegate           = window_;
@@ -647,7 +649,7 @@ class MacWindow final : public AppWindow
         if (options.dialog && owner != nullptr)
         {
             // A child of its owner: kept over it, as a Windows owned window and an X11 transient one are, and hidden
-            // with it when it is minimised. A child moves with its owner, as AppKit has it.
+            // with it when it is minimized. A child moves with its owner, as AppKit has it.
             [owner->window_ addChildWindow:window_ ordered:NSWindowAbove];
         }
     }
@@ -1194,6 +1196,15 @@ class MacPlatform final : public AppPlatform
 
     void SetOpenFilesHandler(std::function<void(const std::vector<std::string> &paths)> handler) override
     {
+        if (handler)
+        {
+            // AppKit takes a program's command-line arguments that do not begin with "-" as documents to open, and
+            // would hand them to the open-file events answered here; an app that asks for opened files reads its own
+            // command line (AppOptions::unknown), so it got each file twice, and an option's value as a document
+            // (#182). AppKit reads this as the loop starts, which is after this call. A document opened from the
+            // Finder, the Dock or `open` comes as an Apple event, not an argument, and still arrives.
+            [[NSUserDefaults standardUserDefaults] registerDefaults:@{@"NSTreatUnknownArgumentsAsOpen" : @"NO"}];
+        }
         delegate_->wants_open_files = static_cast<bool>(handler);
         // AppKit asks its delegate which calls it answers when the delegate is set, so it is set again now that this
         // has changed: the open-file events are answered only once the app has asked for them.
@@ -1223,7 +1234,7 @@ class MacPlatform final : public AppPlatform
                                                 keyEquivalent:@""];
                 entry.target      = target_;
                 entry.tag         = item.id;
-                entry.enabled     = item.enabled;
+                entry.enabled     = item.enabled && !item.is_note; // a note is a disabled item in macOS's own look
             }
             NSMenuItem *options_item = [[NSMenuItem alloc] init];
             options_item.submenu     = options;
@@ -1269,8 +1280,13 @@ class MacPlatform final : public AppPlatform
             }
             NSMenuItem *item = [[NSMenuItem alloc] init];
             item.title       = StringOf(entry.title);
-            item.enabled     = entry.enabled;
-            item.state       = entry.checked ? NSControlStateValueOn : NSControlStateValueOff;
+            item.enabled     = entry.enabled && !entry.is_note;
+            if (entry.is_note)
+            {
+                [built addItem:item]; // a note is a disabled item in macOS's own look, with no action or key
+                continue;
+            }
+            item.state = entry.checked ? NSControlStateValueOn : NSControlStateValueOff;
             if (!entry.submenu.empty())
             {
                 item.submenu = MenuOf(entry);
@@ -1335,16 +1351,18 @@ class MacPlatform final : public AppPlatform
             about.tag    = command;
         }
         [app_menu addItem:[NSMenuItem separatorItem]];
-        [app_menu addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
-        NSMenuItem *others               = [app_menu addItemWithTitle:@"Hide Others"
-                                                               action:@selector(hideOtherApplications:)
-                                                        keyEquivalent:@"h"];
-        others.keyEquivalentModifierMask = NSEventModifierFlagOption | NSEventModifierFlagCommand;
+        const std::span<const Shortcut> shortcuts = MacApplicationMenuShortcuts(); // Hide, Hide Others, Quit
+        const auto                      add       = [app_menu](NSString *title, SEL action, const Shortcut &shortcut) {
+            NSEventModifierFlags mask      = 0;
+            NSString            *key       = KeyEquivalentOf(shortcut, mask);
+            NSMenuItem          *item      = [app_menu addItemWithTitle:title action:action keyEquivalent:key];
+            item.keyEquivalentModifierMask = mask;
+        };
+        add([@"Hide " stringByAppendingString:name], @selector(hide:), shortcuts[0]);
+        add(@"Hide Others", @selector(hideOtherApplications:), shortcuts[1]);
         [app_menu addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
         [app_menu addItem:[NSMenuItem separatorItem]];
-        [app_menu addItemWithTitle:[@"Quit " stringByAppendingString:name]
-                            action:@selector(terminate:)
-                     keyEquivalent:@"q"];
+        add([@"Quit " stringByAppendingString:name], @selector(terminate:), shortcuts[2]);
         NSMenuItem *app_item = [[NSMenuItem alloc] init];
         app_item.submenu     = app_menu;
         [bar addItem:app_item];

@@ -44,7 +44,7 @@ a file holds. A session's document:
   parameter's as the shortest decimal that reads back to the double it holds (0.3), so a restore lands on that double
   exactly, and a choice's index and a toggle's 0 or 1 as whole numbers.
 - `state` is what the core saves beside its parameters (`PluginCore::SaveState`), left out when it saves nothing: the
-  EQ's analyser switch, the Comp's link flag, the Wah's pedal, the Cab's response and recipe, the NAM's capture, the
+  EQ's analyzer switch, the Comp's link flag, the Wah's pedal, the Cab's response and recipe, the NAM's capture, the
   Space's response and recipe, the board's settings and its pedals. A loaded response's samples are an object of their
   rate, the file's length and each channel's samples as little-endian doubles in base-64 (`core::ResponseDocument`), so
   a document carries the response whole and a restore builds the kernel a fresh load of the file builds, bit for bit.
@@ -82,9 +82,8 @@ in any case, not a hidden one, sorted by name ignoring case. Presets are documen
 machines; the settings folder the Cab and the Space keep their last-opened folder in (`reckless-technology/<name>.json`)
 is for settings nobody looks at. The plugin's folder is where the plate lists from and where its file dialog opens; a
 file loaded from anywhere else is checked by its `plugin` field, not its folder. A file is written whole or not at all,
-to a hidden temporary beside it and renamed over it, and durably: the temporary's data is flushed to the device before the
-rename and the folder after it (`WriteWhole`, `JsonFile.h`), so a power cut leaves the old file or the new one, never an
-empty one. Tests point the root at a scratch folder
+to a hidden temporary beside it and renamed over it (`WriteWhole`, `JsonFile.h`): atomic, not durable, since nothing is
+flushed to the device. Tests point the root at a scratch folder
 (`presets::SetRootForTests`) so a run never touches the user's presets.
 
 ### Factory presets
@@ -101,7 +100,7 @@ machine's, beside nothing of the user's (`presets::InstalledFactoryRoot`, `Prese
 | Linux | `tools/make-deb.sh` | `/usr/share/reckless-technology/presets/<x>/` - the first directory of `$XDG_DATA_DIRS` holding `reckless-technology/presets`, `/usr/share` where none does |
 
 Each installer's uninstaller takes them off again (the macOS uninstaller leaving `/Library/Application
-Support/reckless-technology` itself while a machine-wide licence is in it), and each installer's test holds its
+Support/reckless-technology` itself while a machine-wide license is in it), and each installer's test holds its
 payload to the staged files byte for byte (`tools/test-installer-windows.ps1`, `tools/test-installer-mac.sh`,
 `tools/test-deb.sh`), as `tools/check-release-zip.py` holds each zip's `presets/` to the plugins' `Presets` folders.
 
@@ -161,7 +160,17 @@ Standalone the Audio/MIDI Settings first, then the shell's View submenu (`window
 bars, the mode the suite's `interface.json` holds ticked (`core::InterfaceSettings`, core/InterfaceSettings.h),
 and the sizes 75, 100, 125, 150 and 200 % - the menu the panel has for things that are not the sound. The gear shows
 only where the window has such items, so a pedal's panel in the Pedalboard's drawer, whose board's gear holds them,
-shows none. Save as asks for a name and Delete asks first, over the panel, and what goes wrong is said over the
+shows none. A Standalone's header also carries two horizontal level bars, IN over OUT, with the dB scale between them
+(ticks, and the cream figures -30, -20, -10, 0 and +6, the bar and the ticks red from the 0, which is -6 dBFS, to the +6 at the right end, which is
+0 dBFS), right of the title and left of the gear (`panel::HeaderLevelBarsView`, held by the face and fed by the
+context's `view::PanelContext::io_levels`, which only a Standalone sets): the panels' level bargraph itself,
+`panel::LevelBarGraph` (the one component, a vertical or a horizontal orientation: range, law, detector, attack,
+release, peak hold, zone colors and clip indication; `panel::LevelBarsView` is its vertical layout) on a screen of their own
+of one fixed size, `HeaderLevelBarsView::kScreenWidth` by 46 px (118 px bars), the same in every header whatever its width,
+against the gear; every header's title and mark are 0.62 of the size they were (look/LookMetrics.h) so the narrowest
+header has the room, and a badge takes the version stamp's place on a header that has not (`HeaderLevelBarsView::VersionFor`);
+while the bars are off the levels are not read; the settings' View menu switches them
+(`view::PanelContext::shows_io_levels`). Save as asks for a name and Delete asks first, over the panel, and what goes wrong is said over the
 panel too; Load from file opens the window's own file dialog at the plugin's folder. Reset to defaults is in the menu
 rather than on a button of its own because the narrow plugins' headers have room for one plate. With no presets from the
 format - a panel rendered with no host - the menu is Reset to defaults alone, every control put back through its
@@ -192,7 +201,7 @@ the board's drawer - and the board's window asks its own of whether it is modifi
   same answer, made once a change. The revision counts every write of the window's - the preset's name, the `ui` - every
   restore, every move of a parameter that reaches the core (HostParameters' `Revision`) and every word from
   the core that what its `SaveState` writes has moved (`PluginCore::SavedStateChanged`, counted in `SavedStateRevision`:
-  the EQ's analyser switch, the Wah's pedal on a controller, the Comp's link flag, a core's own store - the Cab's, the
+  the EQ's analyzer switch, the Wah's pedal on a controller, the Comp's link flag, a core's own store - the Cab's, the
   NAM's, the Space's `core::SessionProperties` - the Pedalboard's settings and its board, `BoardState::revision`), and a
   write behind the parameters' back that touches the session (`HostSession::Touch`: a board's macro turning a pedal's
   knob).
@@ -206,7 +215,7 @@ the board's drawer - and the board's window asks its own of whether it is modifi
   the preset is the factory's alone, says so and leaves the session on the preset); Reset to defaults is the plugin as made: the document of no
   parameters and no state - `format` and `plugin` alone - loaded by the road a preset takes, so every parameter lands
   at its default, the core is handed an empty state, which every core reads as a fresh core's (`PluginCore::LoadState`:
-  the Cab's synthesised cabinet, the Space's built-in cathedral, the NAM with no capture, the Comp's link following
+  the Cab's synthesized cabinet, the Space's built-in cathedral, the NAM with no capture, the Comp's link following
   the layout, the board empty; each plugin's `<x>_session` holds it, `TheDocumentOfNothingIsThePluginAsMade`), the
   instance's `ui` is kept - the window's size and the Amp's view - and the host is told as of a restore; the session
   is left on no preset; Show presets folder makes the folder and shows it in the platform's file manager

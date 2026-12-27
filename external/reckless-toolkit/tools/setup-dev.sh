@@ -189,7 +189,7 @@ case "$os" in
     # documents' check.
     Linux)
         linux_base build-essential cmake ninja-build pkg-config gdb curl git python3 libfreetype-dev \
-            libfontconfig1-dev libx11-dev libegl-dev libxpresent-dev libasound2-dev libjack-jackd2-dev xvfb
+            libfontconfig1-dev libx11-dev libxext-dev libegl-dev libxpresent-dev libasound2-dev libjack-jackd2-dev xvfb
         ;;
     Darwin) macos_base; have brew && brew_packages cmake ninja ;;
     *) echo "unsupported system: $os (tools/setup-dev.ps1 is the Windows script)" >&2; exit 2 ;;
@@ -200,7 +200,7 @@ cmake_line=$(tool_version cmake)
 if version_ok "$cmake_line" 3.25 at-least; then ok 'CMake' "$cmake_line"; else miss 'CMake' "3.25 or later (found: ${cmake_line:-none})"; fi
 
 # uv, which installs clang-format and gcovr. Its executables go to ~/.local/bin, spelled out from HOME so a scratch HOME
-# is honoured.
+# is honored.
 export UV_TOOL_BIN_DIR="$local_bin"
 [ -x "$local_bin/uv" ] && add_to_path "$local_bin"
 if have uv; then ok 'uv' "$(uv --version) ($(command -v uv))"

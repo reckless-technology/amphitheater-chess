@@ -55,7 +55,7 @@ on the whole graph that outlives the stream. A device's ports are its client's
 by exact name, where RtAudio's pattern counted any client whose name held the device's.
 
 ASIO, held by the Windows job's device suite on the SDK's sample driver: the driver list taken during static
-initialisation as RtAudio's was (the suite registers its test driver in registry views that exist only until main),
+initialization as RtAudio's was (the suite registers its test driver in registry views that exist only until main),
 the SDK's own `asioDrivers` global pointed at it, so the two workarounds `RtAudioDevice.cpp` carried for RtAudio are
 gone, and the input read from the half of the buffer the driver has just filled - a block sooner than RtAudio, which
 read the half before.
@@ -137,6 +137,20 @@ an interface"):
   44.1 kHz and 61 to 67 at 48 (about 1.5 and 1.4 ms), 17 to 28 at 88.2 and 5 to 6 at 96 (0.19 and 0.06 ms). Within one
   rate it is the same at 32 frames as at 1024, which is what says it is the converters' own delay and not anything the
   stream does.
+
+A laptop's built-in output (a Realtek codec, Windows 11, exclusive mode at 48 kHz), measured with a renderer of
+nothing but silence and none of this code:
+
+- **A driver may fire its period events in bursts.** Asked for 144 or 256 frames it opened 160 and 256, and fired
+  about 24 period events within 5 ms and then none for about 75 ms, some 13 times a second, while keeping 1,000 to
+  4,900 frames written ahead of its clock's position: the mean interval was exactly one period and nothing ran dry.
+  The back end once took an event more than two and a half periods after the last for an xrun, and so told about 13
+  a second where there were none. **It now tells an underrun by the device's clock** (`IAudioClock`, in
+  `wasapi::RenderUnderruns`): the position past the frames written is the device run dry, told once, as the device
+  plays on without them. Made to sleep 20, 100 and 300 ms at 160 frames, the renderer ran the same driver dry by
+  nothing, 3,796 and 13,145 frames, and each that dried it was told once (at 256 frames the 20 ms one dried it by 193
+  frames, and was told). A stream whose client has no clock still takes the interval. So a stall long enough to dry a device that keeps a block or two ahead, as `CountsAnXrunAndPlaysOnAfterIt`
+  plants, need not dry one that keeps 100 ms.
 
 One fault the hardware found, in the back end, and two in the suite that hid it:
 
@@ -384,7 +398,8 @@ at that time on `NowNanoseconds()`'s clock, or at once if the time has passed, a
 open, its queue is full, or the message is not one whole channel message, song position pointer (`0xF2`, two data
 bytes) or system real-time message of the length its status asks (`IsSendableMidiMessage`). **System exclusive is not
 sent**, nor running status, nor the system common messages other than song position. `CloseAll()` closes the outputs too, and nothing is sent after it returns: what was queued and not yet sent
-is dropped, what a back end had handed its platform ahead of the time with it, and the sender has stopped. `Send` is
+is dropped, what a back end had handed its platform ahead of the time with it (or, on CoreMIDI, which may still send
+it, waited for until it has left), and the sender has stopped. `Send` is
 for any thread, an audio callback among them, and for several at once on one port; the rest is the owner's thread's. A
 device that goes away is not reported, as it is not for an input.
 
@@ -408,7 +423,7 @@ past, or nearer than the lead, leaves up to that much late.
 | Platform | How a message leaves | Its timing |
 |---|---|---|
 | Linux | The ALSA sequencer: a port of ours on a client of its own, subscribed to by the output, with a sequencer queue of its own. The sender hands each message on 20 ms ahead, scheduled on that queue in real time, and **the kernel's timer sends it**. The queue's zero is measured against the steady clock once, at the open; its timer ticks at 4 kHz. Closing frees the queue and every event on it. | Measured through the sequencer's own loop on an x86-64 desktop (Linux 7.0, the high-resolution timer), 2026-11-28, 30 runs of 32 stamped messages: a median of 215 us after its time, at worst 369 us; one sent for a time past, at worst 1.33 ms. The two clocks moved 0.7 to 2.6 us apart over a minute. At the sequencer's default 1 kHz tick a message left up to a millisecond late, which is why the queue's timer is set finer. |
-| macOS | CoreMIDI: an output port of ours to the destination. The sender hands each message on 20 ms ahead as one Universal MIDI Packet on MIDI 1.0's protocol (`MIDISendEventList`), stamped with its time in host ticks, and **CoreMIDI's scheduler sends it**. The steady clock and `mach_absolute_time` are read together at each message and only the distance between them is converted (`coremidi::HostTimeAt`). Two messages of one time are stamped a host tick apart, in the order they were sent, because CoreMIDI orders packets of one stamp in an order of its own (the suite saw a note off put before a note on sent ahead of it). Closing unschedules what was handed on (`MIDIFlushOutput`) before the port goes. | On a hosted macOS runner, Apple silicon, 2026-11-28, to a virtual destination of the suite's own (`MidiOutputs.LeaveThroughCoreMidi...`): each of 27 stamped messages left 39 to 151 µs after its time in the first run; in the second, the median 95 µs, the latest 7.9 ms (the one sent for a time past) and two more over the millisecond, and 8 messages read after the close - the virtual machine's clock reads and wakes, not the sender's (it is stopped before the flush). So a hosted run, whose CoreAudio device is the virtual machine's (`TestDevice::is_scheduler_timed`), is held to the median within a millisecond and each message within 50 ms, and to the close only when the test closed in time, counting a message as after it only 50 ms on; real hardware is held to the millisecond for every message and to nothing after the close. |
+| macOS | CoreMIDI: an output port of ours to the destination. The sender hands each message on 20 ms ahead as one Universal MIDI Packet on MIDI 1.0's protocol (`MIDISendEventList`), stamped with its time in host ticks, and **CoreMIDI's scheduler sends it**. The steady clock and `mach_absolute_time` are read together at each message and only the distance between them is converted (`coremidi::HostTimeAt`). Two messages of one time are stamped a host tick apart, in the order they were sent, because CoreMIDI orders packets of one stamp in an order of its own (the suite saw a note off put before a note on sent ahead of it). Closing asks CoreMIDI to unschedule what was handed on (`MIDIFlushOutput`), and then waits until the latest of it has left, with a 2 ms margin for the delivery, and never longer than the lead and the margin (`coremidi::CloseWaitNanoseconds`), before the port goes: on macOS 27.2 CoreMIDI still sends what it was handed to a destination after the flush, after the MIDI 1.0 packet path (`MIDISend`) and after the client is disposed of (#145), so waiting is the one way to keep nothing sent after `CloseAll` returns. On an Apple silicon laptop, macOS 27.2, 2026-12-06, to the suite's virtual destination: without the wait, 3 to 9 messages arrived after the close in every run, about 20 runs; with it, none in 5 of 5. | On a hosted macOS runner, Apple silicon, 2026-11-28, to a virtual destination of the suite's own (`MidiOutputs.LeaveThroughCoreMidi...`): each of 27 stamped messages left 39 to 151 µs after its time in the first run; in the second, the median 95 µs, the latest 7.9 ms (the one sent for a time past) and two more over the millisecond, and 8 messages read after the close - the virtual machine's clock reads and wakes, not the sender's (it is stopped before the flush). So a hosted run, whose CoreAudio device is the virtual machine's (`TestDevice::is_scheduler_timed`), is held to the median within a millisecond of what a plain waiting thread manages at the same times, each message within 50 ms, and to the close only when the test closed in time, counting a message as after it only 50 ms on; real hardware is held to the millisecond for every message and to nothing after the close. |
 | Windows | WinMM, whose short messages carry no time: **the sender sleeps until each message is due** on a high-resolution waitable timer (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`), or on an ordinary one with the multimedia timer's period held at a millisecond while an output is open, and sends it then (`midiOutShortMsg`). Closing closes WinMM's handle and sends no note off. | Not yet measured: no CI runner has a MIDI output to send to, so only the arithmetic and the refusals are tested there. |
 
 ## Why neither library
@@ -453,6 +468,27 @@ and no bus, no library or no answer leaves the open as it always was. `StreamFor
 that yielded. [device-reservation.md](device-reservation.md) is the design, with the decisions, the sentences and what
 was measured.
 
+## The microphone permission (macOS)
+
+Every audio input on macOS, an interface's as much as the built-in microphone, is behind the app's microphone
+permission. Refused, CoreAudio opens the inputs anyway and every sample is silence, which a person would take for a dead
+cable. So the CoreAudio back end reads the permission (`audio/MicrophoneAccess.h`, the system's answers in
+`audio/mac/MicrophoneAccess.mm`) when a stream with inputs is opened (toolkit #184):
+
+- **Granted**: the stream opens as asked.
+- **Refused or restricted**: the stream opens its outputs alone, so playback runs, and `StreamFormat::input_access`
+  says why; `MicrophoneRefusal` words it, with where to allow it where the person can.
+- **Undecided**: the same, and the back end asks without waiting: macOS shows its question, and the answer is told to
+  `AudioCallback::InputAccessAnswered`, on a queue of the system's, unless the stream has closed first (Close waits
+  for an answer being told). Granted, the product opens the stream again, from its message thread, to have the inputs.
+
+A stream with outputs alone never asks. The permission is read afresh at every open, but a refusal lifted in System
+Settings while the app runs does not reach the running process (macOS keeps it there, which is why it offers Quit &
+Reopen): choosing the device again stays refused, and the refusal's sentence says to quit and reopen the app. Only an
+undecided app's first answer opens the inputs in place. A test answers in the system's place with
+`ScopedMicrophoneAccessStandIn`. Windows Audio refuses a stream it is denied (`E_ACCESSDENIED`) with the reason, as
+before; it has no outputs-alone fallback.
+
 ## A device in use is listed, as busy
 
 ALSA's `Devices()` used to drop a PCM that would not open ("in use since before the program started"), so a card the
@@ -480,7 +516,7 @@ channels and rates.
 
 **A buffer size cannot be chosen in WASAPI's shared mode** but at the driver's small periods (IAudioClient3, at the
 endpoint's mix rate), and there only where the driver offers more than one period. On the BEHRINGER UMC 1820 `GetSharedModeEnginePeriod` reports smallest, default, step and
-largest all 480 frames, so a block of 256 opens at 480. Exclusive mode and ASIO honour it exactly. Measured, same
+largest all 480 frames, so a block of 256 opens at 480. Exclusive mode and ASIO honor it exactly. Measured, same
 binary, block asked 256: low latency 480, exclusive 256, ASIO 256.
 
 **The settings' device names were composed by RtAudio.** A product's settings keep the API name and the device name,

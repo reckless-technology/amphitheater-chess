@@ -6,7 +6,7 @@
 // bars and held lines, its repaints and its geometry, the PRESETS plate on a preset model - its text, its menu, its
 // questions and its files - and Reset to defaults alone where a format brings no presets; the log frequency frame's
 // axis, screen and figures; the spectrum waterfall's oblique projection and its one step a slice; and the clip
-// indicators' bay - its cells laid over the panel and keeping no mouse, a tube's filament and a lens's colour, each
+// indicators' bay - its cells laid over the panel and keeping no mouse, a tube's filament and a lens's color, each
 // repainting only its own light, and an indicator left out painting nothing and coming back as it would have been.
 // The images are sizes with no pixels, through the context's functions, as the look's suite draws on an image
 // backend that keeps none. The tone stack's schematic and a host's parameter as a control, which stand on the
@@ -29,6 +29,7 @@
 
 #include "ArtworkMeterView.h"
 #include "FrameSteps.h"
+#include "HeaderLevelBarsView.h"
 #include "IndicatorBay.h"
 #include "KnobLayout.h"
 #include "LampView.h"
@@ -172,10 +173,13 @@ class RecordingCanvas final : public Canvas
 
     std::vector<Image>       images;
     std::vector<std::string> texts;
-    int                      paths{0}; ///< the paths filled
+    std::vector<Color>       text_colors; ///< each DrawText's color, the last SetColor's
+    int                      paths{0};    ///< the paths filled
     std::vector<RectF>       rounded;
-    std::vector<Color>       rounded_colours;
-    std::vector<Color>       ellipse_colours; ///< every FillEllipse's colour, the last SetColor's
+    std::vector<Color>       rounded_colors;
+    std::vector<RectF>       rects;          ///< every FillRect(RectF)
+    std::vector<Color>       rect_colors;    ///< each one's color, the last SetColor's
+    std::vector<Color>       ellipse_colors; ///< every FillEllipse's color, the last SetColor's
     int                      vertical_lines{0};
     bool                     high{false};
 
@@ -216,7 +220,7 @@ class RecordingCanvas final : public Canvas
 
     void SetColor(Color c) override
     {
-        colour_ = c;
+        color_ = c;
     }
 
     void SetGradient(const gfx::Gradient &) override
@@ -254,8 +258,10 @@ class RecordingCanvas final : public Canvas
     {
     }
 
-    void FillRect(RectF) override
+    void FillRect(RectF r) override
     {
+        rects.push_back(r);
+        rect_colors.push_back(color_);
     }
 
     void DrawRect(RectF, float) override
@@ -269,12 +275,12 @@ class RecordingCanvas final : public Canvas
     void DrawRoundedRect(RectF r, float, float) override
     {
         rounded.push_back(r);
-        rounded_colours.push_back(colour_);
+        rounded_colors.push_back(color_);
     }
 
     void FillEllipse(RectF) override
     {
-        ellipse_colours.push_back(colour_);
+        ellipse_colors.push_back(color_);
     }
 
     void DrawEllipse(RectF, float) override
@@ -306,6 +312,7 @@ class RecordingCanvas final : public Canvas
     void DrawText(std::string_view text, RectF, gfx::Justify, bool) override
     {
         texts.emplace_back(text);
+        text_colors.push_back(color_);
     }
 
     void DrawFittedText(std::string_view text, RectI, gfx::Justify, int, float) override
@@ -349,7 +356,7 @@ class RecordingCanvas final : public Canvas
     float              dx_{0.0f};
     std::vector<float> stack_;
     gfx::Font          font_;
-    Color              colour_;
+    Color              color_;
 };
 
 // ---- A window: popups held, the loop's calls queued, a file dialog answered ----------------------------------------
@@ -526,12 +533,12 @@ class FakePresets final : public view::PresetModel
 
 // ---- Panels -----------------------------------------------------------------------------------------------------
 
-constexpr Color kPanelColour{0xff445566};
+constexpr Color kPanelColor{0xff445566};
 constexpr Color kInk{0xffe8dcc8};
 
 panel::Chrome TestChrome()
 {
-    return {"RECKLESS TEST",   look::Palette::Series(kPanelColour, Color{0xff334455}),
+    return {"RECKLESS TEST",   look::Palette::Series(kPanelColor, Color{0xff334455}),
             Color{0xff102030}, look::kHeaderInset,
             "background.png",  ""};
 }
@@ -777,7 +784,7 @@ TEST(SeriesPanel, LaysItsChromeAndKnobsOutWhereTheJucePanelDoes)
     Fixture    f;
     const auto p = f.Open<RowPanel>();
     EXPECT_EQ(p->presets().bounds(), (RectI{500, 15, 96, 28}))
-        << "the PRESETS plate kResetGap short of the inset clear of the corner screw, centred on the header";
+        << "the PRESETS plate kResetGap short of the inset clear of the corner screw, centered on the header";
     EXPECT_EQ(p->presets().button().bounds(), (RectI{0, 0, 96, 28})) << "its button over the whole of it";
 
     const RectI body{32, 68, 584, 160}; // under the header, inside the series' margins
@@ -825,15 +832,15 @@ TEST(KnobLayout, AKnobAndAPlateFallInTheirCellWhereTheSeriesPutsThem)
     EXPECT_FLOAT_EQ(frame.height(), 148.8f);
 
     // A knob in a 140 x 200 cell at (10, 20): the caption row over the 122 px block, 140 tall, the cell's 60 spare
-    // rows 30 above and 30 below and none between - the caption on the knob - the dial its full 120 centred, and the
+    // rows 30 above and 30 below and none between - the caption on the knob - the dial its full 120 centered, and the
     // frame round the two.
     const view::KnobPlace knob = view::PlaceKnob({10, 20, 140, 200}, m);
     EXPECT_EQ(knob.caption, (RectI{10, 50, 140, 18})) << "the caption spans the cell, 30 rows down";
-    EXPECT_EQ(knob.dial, (RectI{20, 68, 120, 122})) << "directly under it, centred";
+    EXPECT_EQ(knob.dial, (RectI{20, 68, 120, 122})) << "directly under it, centered";
     EXPECT_EQ(knob.frame, view::FrameAround({10, 50, 140, 140}, m));
 
     // A narrow cell: the dial the cell less 8, 4 px clear at each side. A cell shorter than the group: the group
-    // centred all the same, its spare rows negative and halved toward zero, as JUCE's Rectangle halves them.
+    // centered all the same, its spare rows negative and halved toward zero, as JUCE's Rectangle halves them.
     const view::KnobPlace narrow = view::PlaceKnob({10, 20, 100, 200}, m);
     EXPECT_EQ(narrow.dial, (RectI{14, 68, 92, 122}));
     const view::KnobPlace small = view::PlaceKnob({13, 7, 47, 61}, m);
@@ -845,7 +852,7 @@ TEST(KnobLayout, AKnobAndAPlateFallInTheirCellWhereTheSeriesPutsThem)
     EXPECT_FLOAT_EQ(small.frame.height(), 148.8f);
 
     // A plate in a strip cell, exactly a caption row and a plate tall: the pair fills it, the caption the cell's width
-    // at its top, the plate under it centred; in a taller cell the pair stays together, centred.
+    // at its top, the plate under it centered; in a taller cell the pair stays together, centered.
     const view::PlatePlace strip = view::PlacePlate({30, 300, 140, 46}, 124, m);
     EXPECT_EQ(strip.caption, (RectI{30, 300, 140, 18}));
     EXPECT_EQ(strip.plate, (RectI{38, 318, 124, 28}));
@@ -854,13 +861,13 @@ TEST(KnobLayout, AKnobAndAPlateFallInTheirCellWhereTheSeriesPutsThem)
     EXPECT_EQ(tall.plate, (RectI{38, 370, 124, 28}));
 
     // A plate in the switch strip at column 2.5 of a five-column row - between the third and fourth knobs - 16 px
-    // narrower than a column: its cell centred on 24 + 365 (2.5 x 146, rounded), the plate centred there.
+    // narrower than a column: its cell centered on 24 + 365 (2.5 x 146, rounded), the plate centered there.
     const RectI            area{24, 68, 730, 184};
     const RectI            strip_row{24, 252, 730, 46};
     const view::PlatePlace between = view::PlacePlateInStrip(area, strip_row, 2.5, 146, 16, m);
     EXPECT_EQ(between.caption, (RectI{316, 252, 146, 18}));
     EXPECT_EQ(between.plate, (RectI{324, 270, 130, 28}));
-    EXPECT_EQ(between.plate.CentreX(), 389) << "centred on the column";
+    EXPECT_EQ(between.plate.CentreX(), 389) << "centered on the column";
     const view::PlatePlace first = view::PlacePlateInStrip(area, strip_row, 0.5, 146, 16, m);
     EXPECT_EQ(first.plate, (RectI{32, 270, 130, 28})) << "under the first knob";
 }
@@ -910,7 +917,7 @@ TEST(SeriesPanel, PaintsThePlateTheHeaderTheStampAndTheFrames)
     EXPECT_EQ(canvas.texts, (std::vector<std::string>{"RECKLESS TEST", "v1.2.3"})) << "the title, the stamp";
     ASSERT_EQ(canvas.rounded.size(), 4u) << "a frame round each knob";
     EXPECT_EQ(canvas.rounded[2], p->frames()[2]);
-    EXPECT_EQ(canvas.rounded_colours[0], kInk.WithAlpha(0.6f));
+    EXPECT_EQ(canvas.rounded_colors[0], kInk.WithAlpha(0.6f));
 
     f.window.zoom = 1.5f; // the shell's zoom
     RecordingCanvas zoomed;
@@ -941,7 +948,7 @@ TEST(SeriesPanel, TheHeaderSaysDemoBesideTheStampWhileTheContextSaysSo)
     p->Paint(badged);
     EXPECT_EQ(badged.texts, (std::vector<std::string>{"RECKLESS TEST", "v1.2.3", "DEMO"}));
 
-    demo = false; // a licence installed
+    demo = false; // a license installed
     p->Frame(1.0 / 60.0);
     EXPECT_FALSE(p->face().demo());
 }
@@ -1026,7 +1033,7 @@ TEST(SeriesPanel, AKnobsDialIsTheFilmStripsFrameAtTheSlidersAngle)
     RecordingCanvas canvas;
     p->knobs()[0]->Paint(canvas);
     ASSERT_EQ(canvas.images.size(), 1u);
-    // The slider's area over its box, 120 x 105: the frame 2.8 times half its shorter side less 4, centred in the area
+    // The slider's area over its box, 120 x 105: the frame 2.8 times half its shorter side less 4, centered in the area
     // less 4 px a side, at the physical size it lands on.
     const float side = look::KnobStrip::SideFor(120, 105);
     EXPECT_FLOAT_EQ(side, 2.8f * 48.5f);
@@ -1069,7 +1076,7 @@ TEST(SeriesPanel, ThePresetsMenuIsThePresetsTheGearTheWindowsAndEachActsOnTheMod
     EXPECT_EQ(items[0].id, 1);
     EXPECT_EQ(items[3].id, panel::PresetPlateView::kSave);
 
-    // The window's own items behind the settings' gear, left of PRESETS on the header's centre line, a plate high.
+    // The window's own items behind the settings' gear, left of PRESETS on the header's center line, a plate high.
     auto &gear = p->settings();
     EXPECT_TRUE(gear.visible());
     EXPECT_EQ(gear.bounds().right() + look::kResetGap, p->presets().bounds().x());
@@ -1479,7 +1486,7 @@ TEST(PanelStyle, TheButtonsTextSitsWhereTheJuceButtonPutsIt)
         gfx::Font font_;
     } canvas;
 
-    const auto palette = look::Palette::Series(kPanelColour, Color{0xff334455});
+    const auto palette = look::Palette::Series(kPanelColor, Color{0xff334455});
     panel::ButtonPainter(palette)(canvas, {0, 0, 96, 28}, "PRESETS", {});
     EXPECT_EQ(canvas.area, (RectI{7, 4, 82, 20}));
     EXPECT_EQ(canvas.lines, 2);
@@ -1517,10 +1524,10 @@ TEST(SeriesPanel, ThePresetsPlateCarriesTheArrowOfAPlateThatOpensAMenu)
 
 TEST(PanelStyle, AKnobsCaptionIsTheSeriesBoldCaptionAndItsBoxTheWidthAsked)
 {
-    // The knob's dress: the caption in the caption font, 12.1 under the 1.1 text scale, bold, centred, in the ink; the
+    // The knob's dress: the caption in the caption font, 12.1 under the 1.1 text scale, bold, centered, in the ink; the
     // value box in the value font, not bold, opening the series' editor in the same font; the box the series' 62 px,
-    // or the width a panel asks - 84 for a box with a suffix - centred at the foot of the 120 x 122 block.
-    const auto palette = look::Palette::Series(kPanelColour, Color{0xff334455});
+    // or the width a panel asks - 84 for a box with a suffix - centered at the foot of the 120 x 122 block.
+    const auto palette = look::Palette::Series(kPanelColor, Color{0xff334455});
     const auto style   = panel::KnobStyle(palette);
     EXPECT_FLOAT_EQ(style.caption.font.height, 12.1f * 1.1f);
     EXPECT_TRUE(style.caption.font.bold);
@@ -1536,20 +1543,20 @@ TEST(PanelStyle, AKnobsCaptionIsTheSeriesBoldCaptionAndItsBoxTheWidthAsked)
     FakeParameter hold(0.83);
     view::Knob    knob(hold, "HOLD", [](Canvas &, RectI, float) {}, wide, " hold");
     knob.SetBounds({0, 0, 120, 122});
-    EXPECT_EQ(knob.BoxBounds(), (RectI{18, 105, 84, 17})) << "an 84 px box centred at the foot";
+    EXPECT_EQ(knob.BoxBounds(), (RectI{18, 105, 84, 17})) << "an 84 px box centered at the foot";
     EXPECT_EQ(knob.value_box().text(), "83 % hold") << "the parameter's text with the suffix";
 }
 
-TEST(ShellStyle, ASeriesPanelsWindowIsLetterboxedInItsColourAndItsTipsAreInItsPalette)
+TEST(ShellStyle, ASeriesPanelsWindowIsLetterboxedInItsColorAndItsTipsAreInItsPalette)
 {
-    // What the window dresses a series panel's shell in, as the look of the releases built on JUCE coloured its
-    // tooltip window: the strip beside a letterboxed panel in the panel's colour; the tip on the panel's colour a shade
+    // What the window dresses a series panel's shell in, as the look of the releases built on JUCE colored its
+    // tooltip window: the strip beside a letterboxed panel in the panel's color; the tip on the panel's color a shade
     // brighter, edged in the accent at half strength, in the ink. A panel of no series keeps the defaults.
     Fixture    f;
     auto       row   = f.Open<RowPanel>();
     const auto style = reckless::window::ShellStyleOf(*row);
-    EXPECT_EQ(style.letterbox, kPanelColour);
-    EXPECT_EQ(style.tooltip.background, kPanelColour.Brighter(0.08f));
+    EXPECT_EQ(style.letterbox, kPanelColor);
+    EXPECT_EQ(style.tooltip.background, kPanelColor.Brighter(0.08f));
     EXPECT_EQ(style.tooltip.outline, look::colors::kAmber.WithAlpha(0.5f));
     EXPECT_EQ(style.tooltip.text, look::colors::kInk);
 
@@ -1718,6 +1725,25 @@ TEST(LampView, SitsOnTheHeadersStripTakesNoMouseAndRepaintsOnlyItselfWhenItsGlow
     EXPECT_DOUBLE_EQ(fed.glow(), 0.5) << "a lamp that shows what it is fed starts where it is told";
     fed.Step(0.25, 1.0 / 60.0);
     EXPECT_DOUBLE_EQ(fed.glow(), 0.25) << "and takes a move whole";
+}
+
+TEST(LampView, PaintsTheOldJewelUnlessAskedForTheLegibleStyleAndThenRepaintsItself)
+{
+    const Color     accent{0xff5e2903};
+    panel::LampView old(accent, Color{0xff4a3a2a}, 0.002);
+    old.SetBounds(look::LampStrip(RectI{400, look::kHeaderHeight}));
+    RecordingCanvas before;
+    old.Paint(before);
+    ASSERT_EQ(before.ellipse_colors.size(), 2u);
+    EXPECT_EQ(before.ellipse_colors[1], accent.WithAlpha(0.25f)) << "unopted: DrawLamp's alpha jewel, bit for bit";
+
+    panel::LampView legible(accent, Color{0xff4a3a2a}, 0.002);
+    legible.SetBounds(look::LampStrip(RectI{400, look::kHeaderHeight}));
+    legible.SetLegibleStyle({0.10, Color{0xffd0d0d0}, Color{0xff101010}, 1.0f, std::nullopt});
+    RecordingCanvas after;
+    legible.Paint(after);
+    ASSERT_EQ(after.ellipse_colors.size(), 2u);
+    EXPECT_EQ(after.ellipse_colors[1], look::WithHsvValue(accent, 0.10)) << "opted in: opaque and nearly black";
 }
 
 TEST(LevelMeterView, ReadsAPeakAtOnceDischargesItInSecondsAndCarriesTheNeedleBehind)
@@ -1904,6 +1930,21 @@ TEST(GainReductionMeterView, TheNeedleIsASecondOrderMechanismInSecondsAtAnyFrame
     EXPECT_NEAR(runs[0].peak, runs[1].peak, 0.05);
 }
 
+TEST(GainReductionMeterView, TakesALegendAndKeepsTheDefaultsDialAndMovement)
+{
+    // A legend is a word on the face and nothing else: the needle's place and movement are the compressor's.
+    panel::GainReductionMeterView compressor(view::PanelContext{});
+    panel::GainReductionMeterView excitement(view::PanelContext{}, "EXCITEMENT");
+    compressor.SetBounds({420, 328});
+    excitement.SetBounds({420, 328});
+    for (int i = 0; i < 20; ++i)
+    {
+        compressor.Advance(12.0, 1.0 / 60.0);
+        excitement.Advance(12.0, 1.0 / 60.0);
+    }
+    EXPECT_DOUBLE_EQ(compressor.needle_db(), excitement.needle_db());
+}
+
 TEST(GainReductionMeterView, RepaintsWhenTheTipMovesATenthOfAPixelFromWhereItWasPainted)
 {
     // A frame is worth a repaint when the needle's tip has moved a tenth of a pixel from where it was last painted -
@@ -1989,7 +2030,7 @@ TEST(LevelBarsView, IsAPeakBargraphWithAHeldLineInSeconds)
 {
     // The bargraph's face is linear in decibels from -30 at the bottom to +6 at the top, read six decibels over the
     // digital level - a -6 dBFS peak on the 0, full scale on the +6 - and red from the 0, five sixths of the way up.
-    // Each bar is two peak programme readings in the linear domain: the bar takes a new peak in the frame it arrives
+    // Each bar is two peak program readings in the linear domain: the bar takes a new peak in the frame it arrives
     // and discharges from it with no hold, e^(-t / 0.25 s), 8.69 dB down a quarter of a second on and 34.7 after one;
     // the line takes the same peak, holds it a second and then discharges at the same rate. In seconds, so the same at
     // 60 and 144 Hz. A held tone stands still and asks for no repaint, a level over full scale is read as it is with
@@ -2070,10 +2111,10 @@ TEST(LevelBarsView, IsAPeakBargraphWithAHeldLineInSeconds)
         << "the same place after the same time at either rate";
 }
 
-TEST(LevelBarsView, RepaintsHalfAPixelFromWhatItPaintedAndCentresItsBarsAboutTheScale)
+TEST(LevelBarsView, RepaintsHalfAPixelFromWhatItPaintedAndCentersItsBarsAboutTheScale)
 {
     // The bars stand in the screen's padding, the caption row off the bottom and half a figure's row off the top and
-    // the bottom; bar 0, the scale column and bar 1 one group centred on the screen. A frame is worth a repaint when a
+    // the bottom; bar 0, the scale column and bar 1 one group centered on the screen. A frame is worth a repaint when a
     // bar's top or a line moved half a pixel from where it was last painted: a peak rising a hundredth of a decibel a
     // frame - a tenth of a pixel on a 400 px screen - still repaints every few frames, and not every one.
     using Bars = panel::LevelBarsView;
@@ -2088,7 +2129,7 @@ TEST(LevelBarsView, RepaintsHalfAPixelFromWhatItPaintedAndCentresItsBarsAboutThe
     EXPECT_FLOAT_EQ(in_column.width(), static_cast<float>(Bars::kBarWidth));
     EXPECT_FLOAT_EQ(out_column.x() - in_column.right(), static_cast<float>(Bars::kScaleWidth))
         << "the scale between the two bars";
-    EXPECT_FLOAT_EQ((in_column.x() + out_column.right()) / 2.0f, 80.0f) << "the pair centred on the screen";
+    EXPECT_FLOAT_EQ((in_column.x() + out_column.right()) / 2.0f, 80.0f) << "the pair centered on the screen";
     EXPECT_FLOAT_EQ(in_column.y(), area.y());
     EXPECT_FLOAT_EQ(in_column.height(), area.height()) << "a bar the area's height, -30 to +6";
 
@@ -2104,6 +2145,312 @@ TEST(LevelBarsView, RepaintsHalfAPixelFromWhatItPaintedAndCentresItsBarsAboutThe
     EXPECT_NEAR(bars.bar_db(0), Bars::ReadingDb(dbfs), 1.0e-9);
     EXPECT_GE(repaints, 10) << "the rise crosses half a pixel against what was painted";
     EXPECT_LT(repaints, 50) << "and not every frame";
+}
+
+TEST(HeaderLevelBarsView, ReadsByTheBargraphsOwnBallisticsAndScale)
+{
+    // One law for every bargraph: fed the same peaks over the same frames, a header bar's level and peak line read
+    // exactly what the vertical bargraph's do, in the face's decibels.
+    using Header = panel::HeaderLevelBarsView;
+    Header               header(kInk);
+    panel::LevelBarsView bars({"IN", "OUT"}, gfx::colors::kBlack);
+    bars.SetBounds({160, 400});
+    header.SetBounds({200, panel::HeaderLevelBarsView::kScreenHeight});
+    const double peaks[] = {0.0, 0.5, 0.0, 0.0, 1.0, 0.0};
+    for (int frame = 0; frame < 120; ++frame)
+    {
+        const double in  = peaks[frame % 6];
+        const double out = peaks[(frame + 3) % 6] * 0.25;
+        header.Advance({in, out, true}, 1.0 / 60.0);
+        bars.Advance({in, out}, 1.0 / 60.0);
+        EXPECT_EQ(header.bar_db(0), bars.bar_db(0)) << "IN's bar, frame " << frame;
+        EXPECT_EQ(header.bar_db(1), bars.bar_db(1)) << "OUT's bar, frame " << frame;
+        EXPECT_EQ(header.peak_db(0), bars.peak_db(0)) << "IN's line, frame " << frame;
+        EXPECT_EQ(header.peak_db(1), bars.peak_db(1)) << "OUT's line, frame " << frame;
+    }
+}
+
+TEST(HeaderLevelBarsView, ReadsLikeTheBargraphOverTimeInMillisecondsAndDecibels)
+{
+    // The family's one law, turned on its side, measured against the vertical bargraph in time: a 0 dBFS peak (the +6
+    // on the face) arrives in the frame it is fed, the bar discharges from it with no hold by 8.7 dB a 250 ms and the
+    // line holds a second and then discharges the same way; a header bar and a panel bar read alike at every frame.
+    using Header = panel::HeaderLevelBarsView;
+    Header               header(kInk);
+    panel::LevelBarsView bars({"IN", "OUT"}, gfx::colors::kBlack);
+    bars.SetBounds({160, 400});
+    header.SetBounds({200, Header::kScreenHeight});
+    constexpr double kFrame = 1.0 / 100.0; // 10 ms
+    auto             step   = [&](double peak) {
+        header.Advance({peak, peak, true}, kFrame);
+        bars.Advance({peak, peak}, kFrame);
+        EXPECT_EQ(header.bar_db(0), bars.bar_db(0));
+        EXPECT_EQ(header.peak_db(1), bars.peak_db(1));
+    };
+    step(1.0);
+    EXPECT_NEAR(header.bar_db(0), 6.0, 1.0e-9) << "a peak at full scale reads the +6 in the frame it arrives";
+    EXPECT_NEAR(header.peak_db(0), 6.0, 1.0e-9);
+    for (int ms = 10; ms <= 250; ms += 10)
+    {
+        step(0.0);
+    }
+    EXPECT_NEAR(header.bar_db(0), 6.0 + 20.0 * std::log10(std::exp(-1.0)), 1.0e-6)
+        << "250 ms on, the bar is one time constant (8.69 dB) down";
+    EXPECT_NEAR(header.peak_db(0), 6.0, 1.0e-9) << "while the line still holds";
+    for (int ms = 260; ms <= 1000; ms += 10)
+    {
+        step(0.0);
+    }
+    EXPECT_NEAR(header.peak_db(0), 6.0, 1.0e-9) << "the line held to the second";
+    for (int ms = 1010; ms <= 1250; ms += 10)
+    {
+        step(0.0);
+    }
+    EXPECT_NEAR(header.peak_db(0), 6.0 + 20.0 * std::log10(std::exp(-1.0)), 1.0e-6)
+        << "and a time constant down 250 ms after its hold";
+}
+
+TEST(HeaderLevelBarsView, DrawsTheFamilysScaleOnItsSide)
+{
+    using Header = panel::HeaderLevelBarsView;
+    using Graph  = panel::LevelBarGraph;
+    // The calibration: -6 dBFS stands on the 0 where the red begins, 0 dBFS at the end, the same numbers as the
+    // panel's.
+    EXPECT_DOUBLE_EQ(Graph::ReadingDb(-6.0), Graph::kRedFromDb);
+    EXPECT_DOUBLE_EQ(Graph::ReadingDb(0.0), Graph::kMaxDb);
+    EXPECT_DOUBLE_EQ(Graph::Position(Graph::ReadingDb(0.0)), 1.0);
+    EXPECT_DOUBLE_EQ(Graph::Position(Graph::kRedFromDb), 30.0 / 36.0);
+    EXPECT_DOUBLE_EQ(Graph::Position(-12.5), panel::LevelBarsView::Position(-12.5));
+    EXPECT_EQ(Graph::kMinDb, panel::LevelBarsView::kMinDb);
+    EXPECT_EQ(Graph::kRedFromDb, panel::LevelBarsView::kRedFromDb);
+
+    Header header(kInk);
+    header.SetHeaderText("EQ", "", "", RectI{97, 0, 500, look::kHeaderHeight});
+    header.SetBounds({97, 6, 700, Header::kScreenHeight});
+    RecordingCanvas c;
+    header.Paint(c);
+    EXPECT_EQ((c.texts), (std::vector<std::string>{"IN", "OUT", "-30", "-20", "-10", "0", "+6"}))
+        << "the legends of the bars, then the scale's figures";
+    for (std::size_t i = 2; i < c.texts.size(); ++i)
+    {
+        EXPECT_EQ(c.text_colors[i], look::colors::kInk.WithAlpha(panel::LevelBarGraph::kFigureAlpha))
+            << "the figure " << c.texts[i] << " is cream, whatever its zone";
+    }
+    EXPECT_EQ(header.track(0).width(), Header::BarLength()) << "one bar length on every header";
+    EXPECT_EQ(header.screen().width(), Header::kScreenWidth);
+    EXPECT_GE(header.track(0).height(), 10);
+    EXPECT_LE(header.track(0).height(), 12);
+    EXPECT_EQ(header.track(0).height(), header.track(1).height());
+    EXPECT_EQ(header.scale_band().y(), header.track(0).bottom()) << "the scale between the bars";
+    EXPECT_EQ(header.scale_band().bottom(), header.track(1).y());
+    // A tick at the 0 is red, one at the -10 is the ink, and each stands where the law puts it.
+    const float length = static_cast<float>(header.track(0).width());
+    const float left   = static_cast<float>(header.track(0).x());
+    auto tick_x = [&](double db) { return std::round(left + static_cast<float>(Graph::Position(db)) * length) - 0.5f; };
+    int  found  = 0;
+    for (std::size_t i = 0; i < c.rects.size(); ++i)
+    {
+        const auto &r = c.rects[i];
+        if (r.width() != 1.0f || r.height() != Header::kMajorTick)
+        {
+            continue;
+        }
+        const auto zero = tick_x(0.0);
+        if (r.x() == zero)
+        {
+            EXPECT_EQ(c.rect_colors[i].WithAlpha(1.0f), look::meter_art::kRed.WithAlpha(1.0f)) << "red from the 0";
+            ++found;
+        }
+        if (r.x() == tick_x(-10.0))
+        {
+            EXPECT_EQ(c.rect_colors[i].WithAlpha(1.0f), look::colors::kInk.WithAlpha(1.0f));
+            ++found;
+        }
+        if (r.x() == tick_x(6.0))
+        {
+            ++found;
+        }
+    }
+    EXPECT_EQ(found, 6) << "the 0's, the -10's and the top's tick on each bar's edge of the band";
+}
+
+TEST(HeaderLevelBarsView, IsOneSizeOnEveryHeaderAndLeavesTheRestOfAWideSlotEmpty)
+{
+    using Header = panel::HeaderLevelBarsView;
+    RecordingCanvas c;
+    for (const int slot : {200, 420, 700, 1200})
+    {
+        Header header(kInk);
+        header.SetHeaderText("RECKLESS TEST", "v1.2.3", "", RectI{76, 0, 500, look::kHeaderHeight});
+        header.SetBounds({76, 6, slot, Header::kScreenHeight});
+        header.Paint(c);
+        if (header.screen().IsEmpty())
+        {
+            EXPECT_LT(slot, 330) << "a slot that holds the screen draws it";
+            continue;
+        }
+        EXPECT_EQ(header.screen().width(), Header::kScreenWidth) << "slot " << slot;
+        EXPECT_EQ(header.screen().right() + Header::kEdgeGap, header.width()) << "against the gear";
+        EXPECT_EQ(header.track(0).width(), Header::BarLength());
+        EXPECT_EQ(header.track(0).x() - header.screen().x(), Header::kPadding + Header::kCaptionColumn);
+    }
+    EXPECT_EQ(Header::BarLength(), Header::kScreenWidth - 2 * Header::kPadding - Header::kCaptionColumn);
+    EXPECT_EQ(Header::PrintedFigures().size(), 5u) << "-30, -20, -10, 0 and +6, on every header";
+}
+
+TEST(HeaderLevelBarsView, TheRedZoneDiffersFromTheBarAndTheTrackByLuminance)
+{
+    // Relative luminance (WCAG) of a color laid over the screen's near-black, and the contrast ratio of two: 3:1 is the
+    // floor for a drawn shape, and Jonny cannot tell the red from the cream by hue.
+    using Header = panel::HeaderLevelBarsView;
+    auto linear  = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+    auto over    = [&](gfx::Color top, gfx::Color base) {
+        const double a   = top.AlphaFraction();
+        auto         mix = [a](int t, int b) { return (a * t + (1.0 - a) * b) / 255.0; };
+        return 0.2126 * linear(mix(top.red(), base.red())) + 0.7152 * linear(mix(top.green(), base.green())) +
+               0.0722 * linear(mix(top.blue(), base.blue()));
+    };
+    auto         ratio    = [](double a, double b) { return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05); };
+    const double red      = over(look::meter_art::kRed, Header::kScreen);
+    const double cream    = over(look::colors::kInk.WithAlpha(0.92f), Header::kScreen);
+    const double track    = over(gfx::colors::kBlack.WithAlpha(0.35f), Header::kScreen);
+    const double screen   = over(Header::kScreen, Header::kScreen);
+    const double figure   = over(look::colors::kInk.WithAlpha(panel::LevelBarGraph::kFigureAlpha), Header::kScreen);
+    const double tick     = over(panel::LevelBarGraph::TickColour(0.0, 0.7f), Header::kScreen);
+    const double ink_tick = over(panel::LevelBarGraph::TickColour(-10.0, 0.7f), Header::kScreen);
+    std::printf("    luminance: red %.4f, bar cream %.4f, track %.4f; red:cream %.2f, red:track %.2f\n", red, cream,
+                track, ratio(red, cream), ratio(red, track));
+    std::printf("    against the screen: figures %.2f, red ticks %.2f, cream ticks %.2f\n", ratio(figure, screen),
+                ratio(tick, screen), ratio(ink_tick, screen));
+    EXPECT_GE(ratio(red, cream), 3.0);
+    EXPECT_GE(ratio(red, track), 3.0);
+    EXPECT_GE(ratio(figure, screen), 7.0) << "every figure, the red zone's too, is the cream ink";
+    EXPECT_GE(ratio(tick, screen), 3.0) << "the red ticks stand 3:1 off the screen";
+    EXPECT_GE(ratio(ink_tick, screen), 3.0);
+}
+
+TEST(HeaderLevelBarsView, IsDrawnWhereTheTextLeavesItsRoomAndNowhereElse)
+{
+    using Header    = panel::HeaderLevelBarsView;
+    const int least = 2 * Header::kEdgeGap + Header::kScreenWidth;
+    EXPECT_EQ(Header::ScreenWidthFor(300, 300 + least - 1), 0) << "a pixel short: nothing";
+    EXPECT_EQ(Header::ScreenWidthFor(300, 300 + least), Header::kScreenWidth);
+    EXPECT_EQ(Header::ScreenWidthFor(300, 900), Header::kScreenWidth) << "never wider, whatever the room";
+}
+
+TEST(HeaderLevelBarsView, PaintsOneTrackWhenThereIsNoInputAndSeesOnlyItsScreen)
+{
+    using Header = panel::HeaderLevelBarsView;
+    Header header(kInk);
+    header.SetHeaderText("RECKLESS TEST", "v1.2.3", "", RectI{97, 0, 500, look::kHeaderHeight});
+    header.SetBounds({97, 15, 600, Header::kScreenHeight});
+    RecordingCanvas c;
+    header.Paint(c);
+    ASSERT_FALSE(header.screen().IsEmpty());
+    EXPECT_EQ(header.screen().height(), Header::kScreenHeight);
+    EXPECT_EQ(header.screen().right() + Header::kEdgeGap, header.width()) << "the gear's gap at the right";
+    EXPECT_FALSE(header.track(0).IsEmpty());
+    EXPECT_FALSE(header.track(1).IsEmpty());
+    EXPECT_LT(header.track(0).y(), header.track(1).y()) << "IN over OUT";
+    EXPECT_EQ(header.track(0).x(), header.track(1).x());
+    EXPECT_EQ(header.track(0).width(), header.track(1).width());
+    EXPECT_TRUE(header.HitTest(header.screen().Centre()));
+    EXPECT_FALSE(header.HitTest({2, 2})) << "the title's row under the slot is not the bars'";
+
+    header.Advance({0.0, 0.5, false}, 1.0 / 60.0);
+    header.Paint(c);
+    EXPECT_TRUE(header.track(0).IsEmpty()) << "an instrument has no IN";
+    EXPECT_FALSE(header.track(1).IsEmpty());
+    EXPECT_GE(header.track(1).y(), header.screen().y());
+    EXPECT_LE(header.track(1).bottom(), header.screen().bottom());
+}
+
+TEST(HeaderLevelBarsView, TheVersionStampYieldsToABadgeWhenTheBarsWouldHaveNoRoom)
+{
+    using Header = panel::HeaderLevelBarsView;
+    RecordingCanvas c;
+    const RectI     content{97, 0, 500, look::kHeaderHeight};
+    const int       bare    = look::TitleRight(c, "RECKLESS TEST", content);
+    const int       stamp   = look::TitleRight(c, "RECKLESS TEST", content, "v1.2.3");
+    const int       badged  = look::TitleRight(c, "RECKLESS TEST", content, "v1.2.3", "UPDATE");
+    const int       nostamp = look::TitleRight(c, "RECKLESS TEST", content, "", "UPDATE");
+    EXPECT_GT(stamp, bare);
+    EXPECT_GT(badged, stamp);
+    EXPECT_EQ(nostamp, bare + look::kVersionGap +
+                           static_cast<int>(std::ceil(
+                               c.TextWidth(gfx::Font(look::kVersionFontSize * look::kTextScale).Bold(), "UPDATE"))))
+        << "a badge follows the title one gap on when there is no stamp, as DrawTitle puts it";
+    // Room for the stamp and the bars: the stamp stays; room for the bars without the stamp only: it yields to the
+    // badge; with no badge it never does - the version is part of every header.
+    const int roomy = badged + 2 * Header::kEdgeGap + Header::kScreenWidth;
+    EXPECT_EQ(Header::VersionFor(c, "RECKLESS TEST", "v1.2.3", "UPDATE", content, roomy), "v1.2.3");
+    EXPECT_EQ(Header::VersionFor(c, "RECKLESS TEST", "v1.2.3", "UPDATE", content, roomy - 1), "");
+    EXPECT_EQ(Header::VersionFor(c, "RECKLESS TEST", "v1.2.3", "", content, 0), "v1.2.3");
+    // And DrawTitle says the badge with no stamp before it.
+    RecordingCanvas drawn;
+    look::DrawTitle(drawn, "RECKLESS TEST", content, kInk, "", "UPDATE", kInk);
+    EXPECT_EQ(drawn.texts, (std::vector<std::string>{"RECKLESS TEST", "UPDATE"}));
+}
+
+TEST(SeriesFace, ShowsTheStandalonesBarsOnlyWhereTheContextHasLevelsAndThePersonWantsThem)
+{
+    Fixture f;
+    {
+        const auto p = f.Open<RowPanel>();
+        p->Frame(1.0 / 60.0);
+        p->FrameChrome(1.0 / 60.0);
+        EXPECT_FALSE(p->face().io_levels().visible()) << "no context source, no bars: a plugin in a host";
+    }
+    int  reads          = 0;
+    bool is_on          = true;
+    f.context.io_levels = [&reads] {
+        ++reads;
+        return view::IoLevels{0.5, 0.25, true};
+    };
+    f.context.shows_io_levels = [&is_on] { return is_on; };
+    const auto p              = f.Open<RowPanel>();
+    p->FrameChrome(1.0 / 60.0);
+    auto &bars = p->face().io_levels();
+    EXPECT_TRUE(bars.visible());
+    EXPECT_EQ(reads, 1);
+    EXPECT_GT(bars.bar_db(0), bars.bar_db(1)) << "IN fed 0.5 and OUT 0.25";
+    EXPECT_EQ(bars.bounds().right(), p->settings().bounds().x()) << "the slot ends at the gear";
+    EXPECT_EQ(bars.bounds().CentreY(), p->presets().bounds().CentreY());
+    EXPECT_GE(bars.bounds().x(), look::kHeaderInset + look::kLogoWidth + look::kLogoGap) << "right of the mark";
+
+    is_on = false;
+    p->FrameChrome(1.0 / 60.0);
+    EXPECT_FALSE(bars.visible()) << "switched off in the View menu";
+    p->FrameChrome(1.0 / 60.0);
+    EXPECT_EQ(reads, 1) << "while off the levels are not read at all, so the source can stop measuring them";
+    is_on = true;
+    p->FrameChrome(1.0 / 60.0);
+    EXPECT_TRUE(bars.visible());
+    EXPECT_EQ(reads, 2) << "and read again once they are on";
+}
+
+TEST(SeriesFace, ABadgeShortensTheBarsAndMovesNothingElse)
+{
+    Fixture f;
+    f.context.io_levels = [] { return view::IoLevels{0.5, 0.5, true}; };
+    const auto p        = f.Open<RowPanel>();
+    p->FrameChrome(1.0 / 60.0);
+    auto           &bars = p->face().io_levels();
+    RecordingCanvas c;
+    bars.Paint(c);
+    const int  plain = bars.screen().width();
+    const auto gear  = p->settings().bounds();
+    const auto plate = p->presets().bounds();
+    ASSERT_GT(plain, 0);
+    f.context.update_available = [] { return true; };
+    const auto q               = f.Open<RowPanel>(); // a window that opens with a newer release out
+    q->Frame(1.0 / 60.0);
+    q->FrameChrome(1.0 / 60.0);
+    q->face().io_levels().Paint(c);
+    // On this narrow panel the stamp yields to the badge (VersionFor), so the bars keep what the stamp would have left.
+    EXPECT_LE(q->face().io_levels().screen().width(), plain) << "the badge never gives the bars more room";
+    EXPECT_EQ(q->settings().bounds().x(), gear.x());
+    EXPECT_EQ(q->presets().bounds().x(), plate.x());
 }
 
 TEST(SeriesPanel, AKnobOutsideTheRowIsThePanelsToPlaceAndTheRestIsTheBanks)
@@ -2138,7 +2485,7 @@ TEST(SeriesPanel, AKnobOutsideTheRowIsThePanelsToPlaceAndTheRestIsTheBanks)
 TEST(LogFrequencyFrame, MapsALogAxisInItsRoomAndDrawsTheScreenWithTheDecadesGrid)
 {
     // The EQ's graph's frame: the plot inside its scales; 20 Hz at its left edge and 20 kHz at its right, the geometric
-    // mean at its centre and a decade the same width wherever it falls; the screen with its rim, a line at every
+    // mean at its center and a decade the same width wherever it falls; the screen with its rim, a line at every
     // multiple of a decade's step inside the range (8 + 9 + 9 + 2) and the round numbers figured, only those the range
     // holds on a narrower frame; the figures' text.
     constexpr panel::LogFrequencyFrame frame{20.0, 20000.0, 34, 36, 16, 8, 5};
@@ -2242,11 +2589,11 @@ TEST(IndicatorBay, ItsCellsAreAddedInOrderAndLaidOverThePanelWhichKeepsTheMouse)
     EXPECT_EQ(f.Captions(), (std::vector<std::string>{"STAGE 1", "OUTPUT", "GATE"}));
 }
 
-TEST(IndicatorBay, ATubeFollowsItsTargetThroughTheFilamentAndALensTakesItsColour)
+TEST(IndicatorBay, ATubeFollowsItsTargetThroughTheFilamentAndALensTakesItsColor)
 {
     // A tube steps toward its target through the series' filament - 20 ms up, 80 ms down - and repaints only its own
-    // light, and only when its glow moved by more than the threshold; a lens shows the colour and glow it is set,
-    // repainting when either changed. A step is a tube's alone and a colour a lens's alone: each ignores the other.
+    // light, and only when its glow moved by more than the threshold; a lens shows the color and glow it is set,
+    // repainting when either changed. A step is a tube's alone and a color a lens's alone: each ignores the other.
     Bay f;
     f.bay.AddTube("STAGE 1", panel::IndicatorBay::Tube::k12AX7);
     f.bay.AddTube("OUTPUT", panel::IndicatorBay::Tube::kEL34);
@@ -2284,7 +2631,7 @@ TEST(IndicatorBay, ATubeFollowsItsTargetThroughTheFilamentAndALensTakesItsColour
     EXPECT_EQ(f.bay.glow(2), 0.0) << "a lens takes no step";
     const double tube = f.bay.glow(0);
     f.bay.SetLens(0, kGreen, 1.0);
-    EXPECT_EQ(f.bay.glow(0), tube) << "a tube takes no colour";
+    EXPECT_EQ(f.bay.glow(0), tube) << "a tube takes no color";
     EXPECT_TRUE(f.window.invalid.empty());
 
     f.bay.SetLens(2, kGreen, 1.0);
@@ -2292,21 +2639,21 @@ TEST(IndicatorBay, ATubeFollowsItsTargetThroughTheFilamentAndALensTakesItsColour
     ASSERT_EQ(f.window.invalid.size(), 1u);
     EXPECT_EQ(f.window.invalid[0], Bay::LightOf(f.cells[2]));
     f.bay.SetLens(2, kGreen, 1.0);
-    EXPECT_EQ(f.window.invalid.size(), 1u) << "the same colour and glow again: no repaint";
+    EXPECT_EQ(f.window.invalid.size(), 1u) << "the same color and glow again: no repaint";
     f.bay.SetLens(2, kRed, 1.0);
-    EXPECT_EQ(f.window.invalid.size(), 2u) << "another colour is a repaint";
+    EXPECT_EQ(f.window.invalid.size(), 2u) << "another color is a repaint";
     RecordingCanvas canvas;
     f.bay.Paint(canvas);
-    EXPECT_NE(std::find(canvas.ellipse_colours.begin(), canvas.ellipse_colours.end(), kRed.WithAlpha(0.35f)),
-              canvas.ellipse_colours.end())
-        << "the lens lit in its colour";
+    EXPECT_NE(std::find(canvas.ellipse_colors.begin(), canvas.ellipse_colors.end(), kRed.WithAlpha(0.35f)),
+              canvas.ellipse_colors.end())
+        << "the lens lit in its color";
 }
 
 TEST(IndicatorBay, AnIndicatorLeftOutPaintsNothingAndComesBackAsItWouldHaveBeen)
 {
     // The Amp's SIMPLE view leaves its gate LED out of the bay: an indicator left out paints nothing, is not in the
     // indicators' area and repaints its light once as it goes and once as it comes back; a tube left out keeps
-    // following its target unseen, so it comes back at the glow it would have had, and a lens keeps the colour it was
+    // following its target unseen, so it comes back at the glow it would have had, and a lens keeps the color it was
     // set.
     Bay f;
     f.bay.AddTube("STAGE 1", panel::IndicatorBay::Tube::k12AX7);
@@ -2345,7 +2692,7 @@ TEST(IndicatorBay, AnIndicatorLeftOutPaintsNothingAndComesBackAsItWouldHaveBeen)
     RecordingCanvas canvas;
     f.bay.Paint(canvas);
     EXPECT_EQ(canvas.texts, (std::vector<std::string>{"STAGE 1", "OUTPUT", "GATE"}));
-    EXPECT_NE(std::find(canvas.ellipse_colours.begin(), canvas.ellipse_colours.end(), kGreen.WithAlpha(0.35f)),
-              canvas.ellipse_colours.end())
-        << "the lens back in the colour it was set";
+    EXPECT_NE(std::find(canvas.ellipse_colors.begin(), canvas.ellipse_colors.end(), kGreen.WithAlpha(0.35f)),
+              canvas.ellipse_colors.end())
+        << "the lens back in the color it was set";
 }

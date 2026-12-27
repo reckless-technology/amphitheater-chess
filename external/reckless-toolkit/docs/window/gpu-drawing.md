@@ -15,7 +15,7 @@ Ignore the raspberry pi for now."* and *"Yes"* to starting. Sentinel's HD look i
 costs 5.1 to 5.4 ms on the CPU raster against a refresh of 16.68 - but the window is the toolkit's, so the path is here
 and every product may ask for it.
 
-What the study measured, on `Legion5i` (i9-13900HX, RTX 4070 Laptop, GL 4.6 on NVIDIA 610.62), 2026-11-07, one
+What the study measured, on a Lenovo laptop (i9-13900HX, RTX 4070 Laptop, GL 4.6 on NVIDIA 610.62), 2026-11-07, one
 Sentinel-like frame drawn the same way through each, 600 frames after 60 to warm up, the medians of three rounds:
 
 | Frame | Ganesh GL, the CPU's side | CPU raster, one core |
@@ -46,14 +46,14 @@ if (state.drawing != reckless::window::Drawing::kGpu)
   CPU raster. Either way the whole window is drawn again on whichever it ends up with.
 - **The GPU's code is a library of its own, `reckless_window_gpu`**, and a request names its back end
   (`GpuDrawingBackend()`, which `GpuDrawingRequest()` fills in). That is the one part of the design that is not
-  `SetFramePacing`'s, and it is there because of what Ganesh weighs. Measured on `Legion5i`, 2026-11-07, a program that
-  rasters one surface was **3,572,224 bytes**, and the same program reaching Ganesh GL **5,402,624** - 1.8 MB more - and
-  it gained `OPENGL32.dll` as a library loaded as it starts. Every plug-in compiles the window into its own module and is
-  loaded into a host's process, and never asks; with the GPU in `WindowWin.cpp` each would carry the 1.8 MB and load the
-  GL into the host. So the window names nothing of Ganesh (`window/GpuPresenter.h` is the seam, and `window/win/GpuPresenterWin.h` Windows' half of it), a binary that
-  never links `reckless_window_gpu` carries none of it, and the window's own suite holds that: it links the window alone,
-  and asserts `opengl32.dll` is not in its process. The window's suite grew by 15,360 bytes with this change, its tests
-  included.
+  `SetFramePacing`'s, and it is there because of what Ganesh weighs. Measured on the same Lenovo laptop, 2026-11-07, a
+  program that rasters one surface was **3,572,224 bytes**, and the same program reaching Ganesh GL **5,402,624** - 1.8
+  MB more - and it gained `OPENGL32.dll` as a library loaded as it starts. Every plug-in compiles the window into its
+  own module and is loaded into a host's process, and never asks; with the GPU in `WindowWin.cpp` each would carry the
+  1.8 MB and load the GL into the host. So the window names nothing of Ganesh (`window/GpuPresenter.h` is the seam, and
+  `window/win/GpuPresenterWin.h` Windows' half of it), a binary that never links `reckless_window_gpu` carries none of
+  it, and the window's own suite holds that: it links the window alone, and asserts `opengl32.dll` is not in its
+  process. The window's suite grew by 15,360 bytes with this change, its tests included.
 - A request for the GPU with no back end, `{Drawing::kGpu, nullptr}`, is answered `kNotLinked`.
 - **Linking.** Ganesh's GL is compiled into the pinned skia-pack's `skia.lib` beside its Direct3D, whose objects it
   shares a link with, so `reckless_window_gpu` puts `d3d12` and `d3dcompiler` on the link line too (`dxgi` is not
@@ -61,6 +61,41 @@ if (state.drawing != reckless::window::Drawing::kGpu)
   `OPENGL32.dll` and `KERNEL32.dll` and nothing else. On macOS the pinned pack's `libskia.a` carries Ganesh's Metal in
   both slices, and `reckless_window_gpu` adds `-framework Metal` and `-framework QuartzCore`; the window itself names
   no Metal, and its suite holds that from the binary (below, "Metal on macOS").
+
+## The resource cache: a limit and an idle purge
+
+A window that draws on the GPU keeps what it uploads - the textures of CPU-made pictures a product draws, the glyph
+atlas, spare surfaces - in Ganesh's resource cache, which Skia holds to a limit of its own choosing and never trims for
+age. A product whose pictures are many asks for both in the request:
+
+```cpp
+reckless::window::DrawingRequest request = reckless::window::GpuDrawingRequest();
+request.gpu_cache_bytes        = 128u * 1024u * 1024u; // the cache holds no more than this; 0 for Skia's own limit
+request.gpu_cache_idle_seconds = 30.0;                 // a resource unused this long is let go; 0 for never
+child.SetDrawing(request);
+```
+
+- **The limit** is set on the window's `GrDirectContext` (`setResourceCacheLimit`) as soon as the presenter is made,
+  and again on every presenter made after it where the GPU was lost. Above it Skia evicts by its own rule, the least
+  recently used first; the toolkit writes no eviction. What a frame is drawing with cannot be evicted until the frame is
+  submitted, so the cache stands at or under the limit once each present is made, and may stand over it inside a frame
+  that draws more than the limit at once.
+- **The idle purge** is `performDeferredCleanup` with the idle time, run on the window's thread at the end of a present,
+  after the frame's work is submitted so that what the frame drew with is the freshest there is. It looks at most once a
+  second (`GpuCacheCleanupInterval`: a second, or half the idle time where that is under two seconds), so a purge that
+  walks the cache is never made every frame. **A window that presents nothing purges nothing**: the purge rides on the
+  presents, so a window left untouched keeps its cache until it is drawn again, when the first present lets go what had
+  been idle.
+- **A request that asks for neither changes nothing.** Both numbers default to 0. With 0 for the limit the window never
+  calls `setResourceCacheLimit`, so the context keeps the limit Skia gave it; with 0 for the idle time the purge's
+  interval is zero and the present does not read the clock, let alone call into the cache. A request asked again with
+  other numbers (`SetDrawing` on a window already on the GPU) applies them to the presenter it has, and asked again with
+  a limit of 0 puts back the limit the context was made with. A consumer that never sets the fields - every one of them
+  today - is therefore exactly what it was. Held by the `GpuCache` case "asked again with no limit, the context is back
+  at Skia's own, and a default request never changed it" (a default request leaves the context's limit at the value a
+  fresh one has) and by the `GpuDrawing` suite's check that the defaults are zero.
+- **Where it is applied.** `GpuPresenter::SetCache`, called by each platform's window when it makes a presenter, applied
+  by `SkiaGpuPresenter` for every back end alike; the back ends' `make` functions are unchanged.
 
 ## How a frame is drawn
 
@@ -85,7 +120,8 @@ On Windows, through WGL (macOS's is [Metal on macOS](#metal-on-macos), below):
    the views' surface is what keeps the frame and the copy is the GPU's.
 
    A window that keeps a list of rectangles ([redraw.md](redraw.md)) paints the same list into this surface, a rectangle at
-   a time, and the whole surface is presented all the same.
+   a time, and on Windows the whole surface is presented all the same: WGL says nothing of a back buffer's age
+   ([Presenting only what changed](#presenting-only-what-changed)). Linux's EGL presents only the change where it can.
 
 Several windows on one thread each have their own context, made current before each thing a presenter does, so they
 never draw into one another's.
@@ -116,7 +152,7 @@ sets `wglSwapIntervalEXT` before the next swap, only when the interval has chang
 again after a loss, is told as it is made.
 
 `RECKLESS_GPU_SWAP_INTERVAL` overrides it, for diagnosis: `0` (never wait), `1` (always wait) or `auto`, which is the
-default and also what anything unrecognised or unset means.
+default and also what anything unrecognized or unset means.
 
 ### Interval 1 in full screen, measured
 
@@ -124,9 +160,9 @@ This **replaces** the earlier text, from 2026-11-08, which kept the interval at 
 was a second clock, and which recorded an interval of 1 as worse. That test ran during an unexplained stall period on
 the machine and does not stand. The A/B below was taken the next day with PresentMon.
 
-`Legion5i` (RTX 4070 Laptop), one 3840 x 2160 display at 59.94 Hz, Sentinel full screen with scripted play, about 30 s a
-run, 2026-11-09, PresentMon for the present mode, `AllowsTearing` and the display's changes, and Sentinel's frame log
-for the ticks (analyser: `tear-ab.py`, in the session's scratchpad, not in a repository):
+a Lenovo laptop (RTX 4070 Laptop), one 3840 x 2160 display at 59.94 Hz, Sentinel full screen with scripted play, about
+30 s a run, 2026-11-09, PresentMon for the present mode, `AllowsTearing` and the display's changes, and Sentinel's frame
+log for the ticks (analyzer: `tear-ab.py`, in the session's scratchpad, not in a repository):
 
 | WGL swap interval | Tearing allowed | Display changes on exactly 1 refresh | Stalls > 25 ms | Ticks not 1 | Present-to-display latency p50 |
 |---|---|---|---|---|---|
@@ -142,7 +178,7 @@ costs the second clock, so windowed stays at 0.
 
 This toolkit change overlaid on Sentinel `2ec215f2` (a probe build, `-DSENTINEL_LATENCY_PROBE=ON`; full screen from the
 tenth frame by `SENTINEL_PROBE_FULL_SCREEN`, scripted play by `SENTINEL_PROBE_PLAY`, a copy of the settings file), same
-machine, display and PresentMon, 30 s a run, 2026-11-09 17:19 (`fs-0` and `win-0` are the same binary with
+machine, display and PresentMon, 30 s a run, 2026-11-09 17:19 (two CI Windows runners ran the same binary with
 `RECKLESS_GPU_SWAP_INTERVAL=0`, the control):
 
 | Run | Present mode | Tearing allowed | Sync interval | Display changes not on exactly 1 refresh | Stalls > 25 ms | Ticks not 1 | Present-to-display p50 |
@@ -164,26 +200,26 @@ machine, display and PresentMon, 30 s a run, 2026-11-09 17:19 (`fs-0` and `win-0
 ### Linux
 
 The EGL window ([below](#egl-on-x11-on-linux)) **keeps an interval of 0, windowed and full screen alike**, on a Linux
-session's evaluation of Windows' change (jonny-precision, 2026-11-09, both GPUs, windowed and full screen, Sentinel's
-frame log): an interval of 1 did not make `eglSwapBuffers` wait - it returned in about 0.5 ms at 0 and at 1, Mesa and
-NVIDIA both queueing the frame - so it gave the loop no clock and took nothing from the judder, which was the timer's
-pacing; and Cinnamon's Muffin composites full-screen windows too (`unredirect-fullscreen-windows` false), so nothing
-reaches the panel part-way through a refresh whatever the interval. What did take the judder away was pacing the frame
-callback on the display's own clock, which Linux now has from the X server's Present extension
+session's evaluation of Windows' change (a Dell Precision 5530, 2026-11-09, both GPUs, windowed and full screen,
+Sentinel's frame log): an interval of 1 did not make `eglSwapBuffers` wait - it returned in about 0.5 ms at 0 and at 1,
+Mesa and NVIDIA both queueing the frame - so it gave the loop no clock and took nothing from the judder, which was the
+timer's pacing; and Cinnamon's Muffin composites full-screen windows too (`unredirect-fullscreen-windows` false), so
+nothing reaches the panel part-way through a refresh whatever the interval. What did take the judder away was pacing the
+frame callback on the display's own clock, which Linux now has from the X server's Present extension
 ([frame-pacing.md](frame-pacing.md#what-this-measured-on-linux)): every frame one tick, its wakes 0.05 ms apart. A desktop
 that does unredirect a full-screen window could tear at 0, and is the case to measure before changing it. macOS's
 Metal drawable is paced by the display link and is not changed either.
 
-Measured again across a toggle (jonny-precision, 2026-11-10, both GPUs, Sentinel at one frame a refresh, each frame
-followed from its tick through `eglSwapBuffers`, the X server's copy and Muffin's composite to the blank Muffin's flip
-went out at): the swap returned in 0.4 to 0.6 ms windowed and full screen, flat in 50-frame blocks either side of the
-change, so no queue of swaps builds at 0. What set the latency was the compositor's own phase: Muffin composites about
-5 to 7 ms after each blank, and a frame whose copy lands before that is on the glass at the next blank, one after
+Measured again across a toggle (a Dell Precision 5530, 2026-11-10, both GPUs, Sentinel at one frame a refresh, each
+frame followed from its tick through `eglSwapBuffers`, the X server's copy and Muffin's composite to the blank Muffin's
+flip went out at): the swap returned in 0.4 to 0.6 ms windowed and full screen, flat in 50-frame blocks either side of
+the change, so no queue of swaps builds at 0. What set the latency was the compositor's own phase: Muffin composites
+about 5 to 7 ms after each blank, and a frame whose copy lands before that is on the glass at the next blank, one after
 it a refresh later - tick to glass is the product's lead plus one refresh, whatever the interval.
 
 ### What it did live (2026-11-07, swap interval 0)
 
-Measured on `Legion5i` (RTX 4070 Laptop, GL 4.6.0 NVIDIA 610.62), 2026-11-07 from 23:24 to 23:29 Pacific time, one
+Measured on a Lenovo laptop (RTX 4070 Laptop, GL 4.6.0 NVIDIA 610.62), 2026-11-07 from 23:24 to 23:29 Pacific time, one
 3840 x 2160 display at 59.941 Hz, with Sentinel's live route (its `docs/app/motion.md`: a probed build, scripted play
 through `--smoke`, 2,400 frames a run, the frame log's compositor reports and a Desktop Duplication capture of the tick
 written into the frame). Three builds of Sentinel `8a5d68d`, each windowed at its 150 % and full screen: as it is, on
@@ -207,7 +243,7 @@ the control that differs from the GPU run in nothing but the drawing. One round,
   full screen, outside five seconds of the game's own banner, whose state does not tick and which is set aside as Sentinel
   sets it aside. **The capture cannot read the GPU runs**: on a GPU canvas Sentinel's HD look draws its frame at 1080
   lines and scales it (its `PaintCapture` fallback, density 1 where the others are 2), and the scaling filters the tick
-  the probe writes into the corner, which the capture reads only to the colour. The GPU runs' figures are the frame log's
+  the probe writes into the corner, which the capture reads only to the color. The GPU runs' figures are the frame log's
   alone.
 - **One hitch, on the GPU only.** Both GPU runs have one frame of 65 and 82 ms, at the same moment of the scripted play,
   29.8 seconds in, nearly all of it in the present (60.5 and 76.2 ms). Nothing like it is on the CPU raster. It is
@@ -264,7 +300,7 @@ arm64 and x86_64, for the 13.3 floor.
    the layout the CPU raster hands the window too; three drawables; `displaySyncEnabled`, so a drawable is shown at the
    display's blank; `allowsNextDrawableTimeout`, so a wait for a drawable gives up after a second rather than holding the
    window's thread; `framebufferOnly` (a suite alone turns it off, to read the drawables back); and the **device RGB
-   colour space** the CPU raster's image is tagged with (`CGColorSpaceCreateDeviceRGB`), so the two paths are handed to
+   color space** the CPU raster's image is tagged with (`CGColorSpaceCreateDeviceRGB`), so the two paths are handed to
    the compositor alike. A flipped view's layer would flip its sublayers' contents, so the layer's own `geometryFlipped`
    is set where `contentsAreFlipped` says so, and the suite holds that the frame is the right way up.
 4. **The views draw into the shared seam's offscreen surface**, which keeps its pixels as the CPU raster does.
@@ -289,7 +325,7 @@ view's layer has no contents while the window is on the GPU. All of it is put ba
 
 A frame is presented only to a window that is ordered in, not in the Dock and not hidden - what `Showing()` answers -
 and the one painted meanwhile is presented as the window's occlusion next changes. A window that is merely covered, or
-behind a locked screen, is presented to as usual: its drawables come back at once. Measured on mac-0 (Apple M6, macOS
+behind a locked screen, is presented to as usual: its drawables come back at once. Measured on a CI Mac (Apple M6, macOS
 27.2, its screen locked, 2026-11-08), 120 frames presented one after another took at most 5.1 ms each to be given a
 drawable, ordered in or out, so holding frames back from a covered window would gain nothing.
 
@@ -312,24 +348,24 @@ each presenter taking its layer off the view as it goes, and then the CPU raster
 
 ### What it did
 
-- **mac-0** (Apple M6, macOS 27.2, one 1920 x 1080 display at 60 Hz, backing scale 1, its screen locked), 2026-11-08:
+- **A CI Mac** (Apple M6, macOS 27.2, one 1920 x 1080 display at 60 Hz, backing scale 1, its screen locked), 2026-11-08:
   the GPU suite's eight cases pass and none skips - the known frame read back off the canvas and off the very drawable
   presented, at 1, 2 and 1.5 and three sizes, lost and made again, given up, back to the CPU raster and on again, and
   the fallbacks. Paced on the display clock at a divisor of 1 for five seconds, 300 frames were handed to the display
   at 16.67 ms (p1 15.55, p99 17.62). A locked screen composes nothing, so no drawable reported a time it was shown.
-- **jonny-macbook** (M1 Pro, macOS 27.0.1, its 3024 x 1964 Retina XDR display at 120 Hz, backing scale 2),
+- **A MacBook Pro** (M1 Pro, macOS 27.0.1, its 3024 x 1964 Retina XDR display at 120 Hz, backing scale 2),
   2026-11-08: the same eight cases pass, a 240 x 160 view presented as 480 x 320 drawables. Paced on the display clock
   at a divisor of 1 for five seconds, 599 frames were handed over (p50 8.40 ms, p1 4.68, p99 12.57) and 597 were
   shown, by each drawable's `presentedTime`, at 8.33 ms from p1 to p99, one at 16.67 (a refresh missed) and two never.
-- **The colours** (the same two machines and day). The drawable holds exactly the bytes drawn (230, 20, 30 and the
-  other three quarters), as the CPU raster does, and both are tagged device RGB. On the XDR panel, whose window colour
+- **The colors** (the same two machines and day). The drawable holds exactly the bytes drawn (230, 20, 30 and the
+  other three quarters), as the CPU raster does, and both are tagged device RGB. On the XDR panel, whose window color
   space is "Color LCD", AppKit's own drawing of the CPU-raster window (`cacheDisplayInRect:`) gave D3 33 2D, 61 CF 49,
   20 28 D3 and EE E6 4F for the four quarters; ColorSync's conversion of the drawable's bytes from device RGB to the
   window's space gave the same four to the byte. ColorSync takes device RGB as sRGB here: an sRGB tag gave them too.
-  On mac-0's sRGB display all three are the bytes drawn. What is not measured is the window server's own conversion of
-  the layer's tag, since nothing over ssh may record the screen; the two paths hand it the same bytes in the same
-  colour space.
-- **The toolkit's whole suite on a Mac**, which mac-0's run was cut off before it finished: on `jonny-macbook`,
+  On the CI Mac's sRGB display all three are the bytes drawn. What is not measured is the window server's own conversion
+  of the layer's tag, since nothing over ssh may record the screen; the two paths hand it the same bytes in the same
+  color space.
+- **The toolkit's whole suite on a Mac**, which the CI Mac's run was cut off before it finished: on the MacBook Pro,
   2026-11-08, all 21 of the toolkit's tests pass with the GPU back end built, the window suites among them
   (`gpu_window` in 3.45 s, `child_window` in 6.42 s with its one Linux drop case skipped). The window-only suite's
   binary names no Metal and the GPU suite's names it, read off each with `otool -L`.
@@ -376,7 +412,9 @@ image needs `libegl-dev` (`.github/actions/cpp/action.yml`, `tools/setup-dev.sh`
    timer otherwise - and a swap that waited for the blank would hold that loop, which every window on it shares.
 7. **The present** is the shared seam's: the views' surface copied over the window's framebuffer 0, wrapped bottom-up
    at the window surface's own size (`eglQuerySurface`, which follows the X window's even when the server has not yet
-   reported a resize), and `eglSwapBuffers`. A 24-bit visual's buffer has no alpha, so it is wrapped as RGB8.
+   reported a resize), and `eglSwapBuffers`. A 24-bit visual's buffer has no alpha, so it is wrapped as RGB8. Where EGL
+   offers the back buffer's age, only what that buffer lacks is copied, and the swap is told the damage where it takes
+   it ([Presenting only what changed](#presenting-only-what-changed)); the window hands over the rectangles it painted.
 
 The popups stay on the CPU raster and `XPutImage`, as do a window that is not asked, a refusal and a loss: the window
 falls back to the raster it always had, and the suite holds that it is shown.
@@ -387,11 +425,11 @@ The display is the X server's, so the GPU is the one EGL's vendor library picks 
 offload that is the integrated GPU, and the discrete one where the product is started with
 `__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia` (glvnd's EGL follows them as GLX does); the toolkit
 chooses neither. Under Xvfb, and wherever the user cannot open a render node, Mesa offers only llvmpipe, which step 2
-refuses.
+refuses - unless the run names a software GL (`RECKLESS_GPU_DRAWING=software`, below).
 
 ### What it did
 
-- **jonny-precision** (Dell Precision 5530, Linux Mint 22.3, Cinnamon on Xorg, Intel UHD 630 on Mesa 25.2.8 driving
+- **A Dell Precision 5530** (Linux Mint 22.3, Cinnamon on Xorg, Intel UHD 630 on Mesa 25.2.8 driving
   the display and a Quadro P2000 on NVIDIA 580.178.04 by PRIME render offload), 2026-11-08, `RECKLESS_REQUIRE_WINDOW=1
   RECKLESS_REQUIRE_GPU=1`: on the Intel GPU all nine of the GPU suite's cases pass - the known frame read back off the
   canvas and off the window (`00E6141E 0014D228 001E28DC 00F0E614`) at 1 and at 1.5 and other sizes, lost and made
@@ -400,6 +438,74 @@ refuses.
   ignores `LIBGL_ALWAYS_SOFTWARE`.
 - **Under Xvfb**, as CI runs it, every GPU case is refused at step 2 with no context made, and the toolkit's whole
   suite, all 21 tests, passes. The window-only suite (`child_window`) holds that it loads no EGL or GL.
+
+## Presenting only what changed
+
+A present on the GPU used to copy the **whole** kept surface over the back buffer and swap, so a frame whose only
+change was a playhead's strip told the X server and the compositor that the whole window had changed, and cost as much
+to present as a full redraw. A window that paints a list of rectangles ([redraw.md](redraw.md)) now hands them to the
+presenter, and where the platform says what its back buffer holds the present copies only what that buffer lacks and
+tells the swap which part changed. It is one mechanism, in the neutral half of every presenter, and where anything is
+in doubt the present is the whole one, which is always correct.
+
+**The age of a back buffer.** A swap leaves the back buffer holding whatever frame it last held. On a driver that turns
+over two, three or four buffers that is the frame two, three or four presents old, so a present that copied only this
+frame's change would show the changes of the frames in between as they were before - a stale strip, on some drivers
+and not on others, and the reason a careless version passes a careless test. `EGL_EXT_buffer_age` says, before the
+buffer is drawn on, how many presents ago it was shown (`eglQuerySurface` of `EGL_BUFFER_AGE_EXT`, asked every frame);
+0 means unknown or undefined.
+
+**The accounting** is `window::PartialPresent` (`window/PartialPresent.h`), which needs no GPU and no window: it keeps
+the change of the last `kMostBackBufferAge` (4) frames presented, and plans each present from this frame's change and
+the age the back end gives. A buffer of age N holds the frame presented N presents ago, so it is brought up to this
+frame by copying **this frame's change and the change of the N - 1 frames presented between**, and that frame must
+itself be one presented since the accounting last started over. The plan copies that union, each rectangle a clipped
+draw of the kept surface, and swaps with **this frame's change alone** as the damage, which is what changed since the
+frame the platform last showed. **The whole surface is presented** where:
+
+- the age is 0, or over 4;
+- it is the first frame, or fewer frames are known than the age asks for;
+- the surface's size changed, or the back buffer is not the surface's size (a resize the window has not yet heard of);
+- the change is not known: `Present()` with no rectangles, which is every present on Windows and macOS;
+- the accounting started over: the surface made again, a present that reached no back buffer, full screen entered or
+  left, a lost GPU (whose presenter is made again, with nothing known), the presenter shut down;
+- the union would cover the whole surface anyway;
+- the run turned it off: **`RECKLESS_GPU_PARTIAL_PRESENT=off`** puts every present back on the whole surface, for a
+  measurement of the two and for a driver that misbehaves. Any other value, and none, leaves it to the platform.
+
+**The seam.** `GpuPresenter::Present(std::span<const gfx::RectI> change)` takes the window's rectangles in the
+surface's pixels, top-down; `Present()` stays and means the whole surface, and a presenter that does not override the
+new one presents whole for it. `SkiaGpuPresenter` asks its back end two more things, both answering no by default:
+`BackBufferAge()` (0) and `SwapBuffersWithDamage(damage)` (false, and the plain `SwapBuffers` is called). How the last
+present went is `GpuPresenter::LastPresent()` (`PresentOutcome`: partial or whole, and the age it was drawn on), and a
+product reads whether its window presents in part as `DrawingState::is_present_partial`. The window's
+`RedrawCounts` keep `whole_presents`, `partial_presents` and `largest_back_buffer_age`.
+
+**Per platform.**
+
+| Platform | What it does |
+|---|---|
+| **Linux, EGL on X11** | The age from `EGL_EXT_buffer_age`, the swap from `EGL_KHR_swap_buffers_with_damage` or the `EXT` one, whose rectangles are counted from the **bottom left**, so each is flipped against the back buffer's height as it is handed over (`window::BottomUpDamage`). Where the age is not offered every present is whole, and where the swap with damage is not, the copy is partial and the swap a plain one. Mesa's EGL and NVIDIA's on X11 offer both; NVIDIA's also offers `EGL_KHR_partial_update`, which is not used: it exists for GPUs that render in tiles, and on a desktop GL the clipped copy does the same work. |
+| **Windows, WGL** | **The whole present, unchanged.** WGL has no buffer age and no swap that carries damage; the window still calls `Present()` and its code path is as it was. A Direct3D back end with a flip-model swap chain and dirty rectangles is the remedy if its cost is ever measured to matter, and a piece of its own. |
+| **macOS, Metal** | **The whole present, unchanged.** A `CAMetalLayer` hands out drawables in turn, says nothing of their age and takes no damage; the window still calls `Present()`. |
+
+**What it did** on llvmpipe, the only GPU path a machine with no GPU has: a Lenovo Legion Pro 5 16IRX8 (Intel Core
+i9-13900HX, Linux Mint 22.3), Mesa 25.2.8 llvmpipe (LLVM 20.1.2), Xvfb 21.1.12 at 3840 x 2160 x 24, 2026-12-11, the
+suite's `MeasuresAWholePresentAgainstAPresentOfAPlayheadStrip` (`RECKLESS_MEASURE_PRESENT=1`): a 3840 x 2160 window
+whose only change is a strip 2 pixels wide moving across it, each present timed with the X server's work to an
+`XSync`, ten pairs of 60-frame blocks alternating which kind goes first.
+
+| Run | Whole present: median of block medians (range) | With its change (range) |
+|---|---|---|
+| 1 | 13.31 ms (13.13 to 13.57) | 11.73 ms (11.55 to 11.89) |
+| 2 | 13.85 ms (13.22 to 14.07) | 12.08 ms (11.88 to 12.27) |
+
+The blocks' ranges do not overlap in either run, so the 1.6 to 1.8 ms is the copy of 8.3 million pixels that the
+partial present does not make. The rest is llvmpipe's own swap, which puts the **whole** back buffer to the X server
+whatever damage it is told (a damage handed over upside down changes nothing it shows), and its age is always 1.
+**A real GPU, a driver's own swap chain and a compositor were not measured**: what the X server and a compositor save
+when told only a strip changed is the product's live check on a real display, and it is the larger part of what this
+is for.
 
 ## Falling back
 
@@ -421,6 +527,17 @@ Every refusal is a reason (`window::DrawingFallback`), said in words by `window:
 check off: any other value, and none, leaves it to the request. It is for a person whose driver misdraws, for a suite
 that is to hold the fallback on any machine, and for comparing the two paths with nothing rebuilt. It is said first, on
 every platform, so a run with the GPU turned off reports that rather than a platform's reason.
+
+**`RECKLESS_GPU_DRAWING=software` lets a window draw on a software GL**, which is refused (`kSoftwareRenderer`) without
+it, because the CPU raster is as fast and is Skia's own: no window is given a rasteriser's threads by accident, and the
+refusal is the default on every machine. The name is for a run that wants the GPU path exercised where there is no GPU -
+a suite on a build machine under a virtual display, where Mesa gives llvmpipe, a desktop GL 4.5 - so that the context,
+the surface, the frame, the readback and the loss handling all run there. It proves the code path, not a driver and not
+a speed. The value is exactly `software` (`IsSoftwareGpuDrawingAllowed`; any other word, in any capitalization, leaves
+the refusal), it is one word with `off`, so the two never hold together, and it lifts only the two software checks of
+the EGL back end - the device's and the renderer string's - and no other refusal: a GL older than 3.0, a context that
+cannot be made and the rest still fall back with their own reasons. It is read on Linux; the other platforms' software
+GLs are refused for a reason of their own (Windows' GL 1.1 by its version).
 
 ## What a product can ask
 
@@ -447,7 +564,9 @@ Every back end is the same two halves, so a new platform writes only the second.
   offscreen `SkSurfaces::RenderTarget` that keeps its pixels from frame to frame, its copy over the back buffer, Skia's
   shut down while the context is current, and the lost-GPU test (Skia's context abandoned, or the platform's word that
   the device was reset). A back end derives from it and supplies four things: `MakeCurrent`, `BackBuffer` (the window's
-  buffer wrapped for Skia), `SwapBuffers`, and `IsDeviceReset` where its API reports a reset.
+  buffer wrapped for Skia), `SwapBuffers`, and `IsDeviceReset` where its API reports a reset; and two more where its
+  API has them, `BackBufferAge` and `SwapBuffersWithDamage`, for the partial present
+  ([Presenting only what changed](#presenting-only-what-changed)), which EGL's alone supplies.
 - **The platform's own file** holds the rest - for Windows `window/win/GpuDrawingWin.cpp`: the pixel format, the WGL
   context, the probe, and `GpuBackend`'s `make` function, whose signature is the platform's (`GpuPresenterWin.h`).
 - **`window/GpuDrawing.h`** holds the words, shared by all: `kSoftwareRenderer` and `kNoMetalDevice` joined the reasons,
@@ -465,7 +584,7 @@ Every back end is the same two halves, so a new platform writes only the second.
 ## Reading a GPU window back off the screen
 
 GDI's read of the screen (`BitBlt` from the screen's device context) cannot be relied on to see what a GL window
-presented. On `Legion5i`, 2026-11-07, with the display asleep and the compositor composing nothing, it went on
+presented. On the Lenovo laptop, 2026-11-07, with the display asleep and the compositor composing nothing, it went on
 returning the CPU raster's windows - which it answers from their own GDI surfaces - while the GL window read as the host
 window's background behind it, so a read that agrees with a CPU window says nothing about a GL one. The suite therefore reads the screen through **DXGI Desktop Duplication**, which hands over what
 the compositor composed, and checks its reader first on a window on the CPU raster: where that control reads nothing -
@@ -505,3 +624,53 @@ that wait for a first paint, too.
   `RECKLESS_GPU_DRAWING=off`, `kNotLinked`, and the suite loading libEGL and not libGL. Each GPU case skips with the
   window's own reason where EGL will not draw, as under CI's Xvfb, unless `RECKLESS_REQUIRE_GPU=1` says a GPU is there,
   and then it fails. The window suite (`ChildWindowDrawing`) holds that a window not asked loads no EGL or GL.
+- **The GPU window on a software GL** (Linux): the same executable run a second time as the CTest
+  `gpu_window_software`, with `RECKLESS_GPU_DRAWING=software`, `LIBGL_ALWAYS_SOFTWARE=1` and `GALLIUM_DRIVER=llvmpipe`
+  in its environment. Every case that skips under CI's Xvfb draws there on Mesa's llvmpipe, and CI's Linux job runs it
+  with `RECKLESS_REQUIRE_GPU=1` so that a runner whose Mesa gave no llvmpipe fails instead of skipping. It adds a frame
+  that the known frame is too plain to be (antialiased edges, a rotated rounded rectangle, a curved stroke, gradients,
+  a clip, a layer at partial opacity, text) drawn on the GPU and on the CPU raster and compared by the tolerance in
+  `skia/tests/PixelTolerance.h`: no more than 2 % of the pixels differing by more than 8 levels in a channel, and no
+  32 by 32 block whose mean difference is over 24 - a bar that passes an edge and fails a view that is missing,
+  misplaced or in the wrong order. The measure holds itself (`PixelTolerance`, no GPU needed: each bar fails what the
+  other passes), and the case that names the software GL holds that it is drawn on only where named (`software`, and
+  no other word) and that `off` still wins. **Measured** on x86-64 Linux, Mesa 25.2.8 llvmpipe (LLVM 20.1.2, GL 4.5
+  compatibility), under Xvfb at 24 bits, 2026-12-11, the 480 x 320 frame: 1.19 % of pixels over 8 levels, the worst
+  block's mean 2.25 levels, the largest single difference 80 levels (an antialiased text or curve edge), the same
+  figures on three runs. The sanitizer job leaves this CTest out, since Mesa's and LLVM's own code would run under the
+  sanitizers with nothing suppressed. A real GPU's own figures are measured with a GPU, which no CI runner has, and are
+  not claimed here. What this reaches of the back end is in [ci.md](../ci.md).
+- **The cache** ([The resource cache](#the-resource-cache-a-limit-and-an-idle-purge)). With no GPU, in `GpuDrawing`
+  (`tests/test_gpu_drawing.cpp`): a default request asks for no limit and no purge, in the request, in
+  `GpuCacheOf` and by position as `GpuDrawingRequest()` makes it; the cache's numbers carried from the request; the
+  purge's interval (a second, half the idle time under two seconds, zero for none) and the idle time rounded up to whole
+  milliseconds. In `gpu_window_software`, on llvmpipe, in `GpuCache` (`skia/tests/test_gpu_window.cpp`; the frame
+  draws 64 KiB CPU pictures, which Ganesh uploads): the limit asked for is the context's limit, before and after
+  drawing; 64
+  pictures (4 MiB) drawn 8 a frame under a 1 MiB limit leave the cache at or under it after every frame, where the
+  control, a request with no limit, holds all 4 MiB; two sets of 16 pictures drawn once and then only the second set for
+  a second, with an idle time of 0.3 s, leave the second set in the cache and let the first go, where the control, no
+  idle time, keeps both; and a default request leaves the limit at what a fresh context has, and a window asked back
+  for no limit gets that value again. Each fails on a fault planted in it (the limit never set; the limit set to zero
+  for a request that asks none; the idle purge never run; the idle purge run with no idle time, which lets go what the
+  frame had just used).
+- **The partial present** ([Presenting only what changed](#presenting-only-what-changed)). The accounting, with no GPU,
+  in the `view` suite (`tests/test_partial_present.cpp`): for every age from 1 to 4 the part copied is exactly the
+  change of this frame and of the frames the buffer missed, held pixel by pixel, and the swap is told this frame's
+  alone; an age of 0, a negative one and one over 4, a first frame, an age older than the frames known, a resize,
+  `Forget`, a change not known and a change that covers the surface each present whole; the change cut to the surface;
+  `off` and nothing else turning it off; and the damage's four numbers counted from the bottom left. In
+  `gpu_window_software`, on llvmpipe: a square moved frame by frame across a 480 x 360 window, top edge, bottom edge
+  and middle, only its old place and its new one painted and handed over, and after every frame the whole window read
+  back off the server and held against the CPU raster's picture of the same frame by the tolerance above, with the
+  counts saying every move after the first was presented in part; the same with `RECKLESS_GPU_PARTIAL_PRESENT=off`,
+  every present whole; and, because llvmpipe's back buffer is always the one shown last, **swap chains of the suite's
+  own** on a GL context of its own (`RotatingPresenter`): one to five GPU surfaces turned over in order, each saying
+  its true age, a square moved over them, and after every present the surface shown equal to the kept surface pixel
+  for pixel - ages 1 to 4 presented in part, five buffers, older than the four frames kept, whole. Each fails on a
+  fault planted in it: a union over one frame too few (the accounting's suite, and the swap chains with a stale square
+  after every present in part on every chain of two to four buffers), an age of 0 taken as 1 (the accounting's suite
+  and the swap chains), one frame too few required to be known (the accounting's suite), the window handing over only
+  one of its rectangles (the window's case, every frame), the whole present's copy left out (all three GPU cases), the
+  environment's word ignored (its own case), and the damage not flipped (the accounting's suite: llvmpipe's swap puts
+  the whole buffer whatever damage it is told, so no window case can see it).

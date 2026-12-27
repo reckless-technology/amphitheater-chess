@@ -14,7 +14,8 @@
 
 namespace reckless::view
 {
-/** One row of a menu: an item to choose, a rule between groups, or an item that opens a submenu beside itself. */
+/** One row of a menu: an item to choose, a rule between groups, a note, or an item that opens a submenu beside
+    itself. */
 struct MenuItem
 {
     std::string           text;             ///< the item's text
@@ -28,9 +29,14 @@ struct MenuItem
         rested on the item for MenuStyle::tooltip_delay_ms - beside the menu, never over it - and gone when it leaves
         the item. Empty for none, which is as an item always was. */
     std::string tooltip;
+    /** Declared last: a consumer may list a row's members in order, so a new one goes after the rest. */
+    /** A line of information, not a command: drawn in MenuStyle::text whatever `enabled` says, never lit by the
+        pointer, never chosen and passed over by keys, with the height of a text row. See docs/app/platform.md, "Notes".
+     */
+    bool is_note{false};
 };
 
-/** How a menu looks: its colours, its font and its rows' sizes, in design pixels. */
+/** How a menu looks: its colors, its font and its rows' sizes, in design pixels. */
 struct MenuStyle
 {
     gfx::Color   background{gfx::Color::FromRgb(40, 40, 40)};          ///< the menu's fill
@@ -124,13 +130,17 @@ class Menu final : public View
                                      static_cast<float>(row.right() - style_.padding));
                 continue;
             }
-            const bool lit = static_cast<int>(i) == hover_ && item.enabled;
+            const bool lit = static_cast<int>(i) == hover_ && item.enabled && !item.is_note;
             if (lit)
             {
                 c.SetColor(style_.highlight);
                 c.FillRect(row);
             }
-            c.SetColor(!item.enabled ? style_.disabled_text : lit ? style_.highlighted_text : style_.text);
+            // A note is information to read, so it keeps the ordinary ink; a disabled command stays dim.
+            c.SetColor(item.is_note    ? style_.text
+                       : !item.enabled ? style_.disabled_text
+                       : lit           ? style_.highlighted_text
+                                       : style_.text);
             if (item.ticked)
             {
                 // A tick: two strokes in the left column.
@@ -239,14 +249,14 @@ class Menu final : public View
 
   private:
     /** @param p  a point, in the menu's local coordinates
-        @return   the index of the item row it is in; -1 for a separator or no row */
+        @return   the index of the item row it is in; -1 for a separator, a note or no row */
     int RowAt(gfx::PointF p) const
     {
         for (std::size_t i = 0; i < items_.size(); ++i)
         {
             if (RowBounds(i).ToFloat().Contains(p))
             {
-                return items_[i].separator ? -1 : static_cast<int>(i);
+                return items_[i].separator || items_[i].is_note ? -1 : static_cast<int>(i);
             }
         }
         return -1;

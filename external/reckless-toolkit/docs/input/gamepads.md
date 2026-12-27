@@ -124,7 +124,7 @@ there. An axis resting at its minimum has only its positive half, measured over 
 maximum has only its negative half. Where a platform says what an axis is - XInput's triggers - the back end gives
 the rest and nothing is judged.
 
-That judgement has one limit, and it is named rather than hidden: **a stick held hard over at the moment its device
+That judgment has one limit, and it is named rather than hidden: **a stick held hard over at the moment its device
 appears is taken for an axis resting there.** It holds nothing down - no control is left stuck - and it has the one
 control that moving away from that end gives, until the device is plugged in again. On Linux and macOS the reading is
 taken as the device is opened; on Windows, from the device's first report, which most controllers send at once and a
@@ -134,7 +134,7 @@ few send only once something moves.
 
 A hat - a joystick's thumb switch, or a pad's cross where the platform reports it as one - is four controls, up,
 right, down and left, two of them down at once on a diagonal. A USB HID hat switch counts its positions clockwise
-from up, eight of them or four, and any value outside its range is the hat centred (`hid::HatOfSwitch`); Linux
+from up, eight of them or four, and any value outside its range is the hat centered (`hid::HatOfSwitch`); Linux
 reports each hat as two axes of its own, from -1 to 1.
 
 ### Names and stable ids
@@ -185,9 +185,9 @@ go here too.
 passes over every path whose hardware id carries `IG_`, which is how Windows marks an XInput pad's HID interface; XInput
 reads it instead, with its triggers as axes of their own (the HID view of an XInput pad folds both into one). A HID
 controller's handle is given the deepest ring of reports the class driver keeps (`HidD_SetNumInputBuffers`, 512 where
-it keeps 32 unless asked: measured on Legion5i on 2026-11-04, every one of the 23 HID interfaces it would open read 32
-and took 512, and refused 513), so that a controller reporting every millisecond loses no report - no press - in a
-stall of the program's thread of up to half a second, a window dragged or a menu open. A HID
+it keeps 32 unless asked: measured on a Lenovo laptop on 2026-11-04, every one of the 23 HID interfaces it would open
+read 32 and took 512, and refused 513), so that a controller reporting every millisecond loses no report - no press - in
+a stall of the program's thread of up to half a second, a window dragged or a menu open. A HID
 descriptor that gives an unsigned field's maximum in too few bytes - 255 as the byte `0xFF`, which reads as -1 - is
 taken at the field's whole range (`hid::RepairedLogicalRange`), as every driver that reads such devices takes it.
 
@@ -214,7 +214,7 @@ The policy needs no controller and no platform, and it is in headers no platform
 the raw keys' is ([window/RawKey.h](../../window/RawKey.h)):
 
 - [input/GamepadState.h](../../input/GamepadState.h) - the controls a device has said are down, an axis's two halves
-  through its thresholds, the judgement of where an axis rests, a hat's four directions, one device's readings
+  through its thresholds, the judgment of where an axis rests, a hat's four directions, one device's readings
   turned into edges (`GamepadDevice`), the devices a back end has open (`GamepadRoster`), the stable id, and an
   edge's time: a reading's time given to the edges it made (`StampEdges`), a platform's ticks in nanoseconds
   (`NanosecondsOfTicks`) and a stamp on a platform's own clock carried onto the steady clock (`OnTheGamepadClock`).

@@ -153,7 +153,7 @@ std::string Describe(HRESULT hr)
     return words + " (" + code + ")";
 }
 
-/** A format's channel mask for `channels` where the mix format gives none: mono front centre, stereo front left and
+/** A format's channel mask for `channels` where the mix format gives none: mono front center, stereo front left and
     right, and none (the driver's own order) for more.
     @param channels  the channel count
     @return          the mask */
@@ -247,6 +247,8 @@ struct Side
     ComPtr<IAudioClient>        client;         ///< the endpoint's audio client
     ComPtr<IAudioRenderClient>  render;         ///< the render service, on the output side
     ComPtr<IAudioCaptureClient> capture;        ///< the capture service, on the input side
+    ComPtr<IAudioClock>         clock;          ///< the render side's clock, which tells an underrun; null without one
+    UINT64                      clock_hertz{0}; ///< the clock's units a second; 0 without a clock
     HANDLE                      event{nullptr}; ///< the endpoint's period event; null where none is used (loopback)
     Encoding                    encoding{Encoding::kFloat32}; ///< the samples' encoding in the endpoint's buffer
     int                         channels{0};                  ///< the device frame's channels
@@ -259,6 +261,8 @@ struct Side
     {
         render.Reset();
         capture.Reset();
+        clock.Reset();
+        clock_hertz = 0;
         client.Reset();
         if (event != nullptr)
         {
@@ -756,6 +760,16 @@ class WasapiSystem final : public AudioSystem
         {
             hr = Events(side);
         }
+        // The clock that tells an underrun (Play); a stream without one falls back on the time between events.
+        if (SUCCEEDED(hr) && FAILED(side.client->GetService(IID_PPV_ARGS(side.clock.GetAddressOf()))))
+        {
+            side.clock.Reset();
+        }
+        if (side.clock != nullptr && (FAILED(side.clock->GetFrequency(&side.clock_hertz)) || side.clock_hertz == 0))
+        {
+            side.clock.Reset();
+            side.clock_hertz = 0;
+        }
         if (FAILED(hr))
         {
             why = Describe(hr);
@@ -818,7 +832,7 @@ class WasapiSystem final : public AudioSystem
         stream runs at the endpoint's own rate and this Windows and this driver offer it (OpenLowLatency) - a few
         milliseconds where the driver offers small periods, as Microsoft's inbox HD Audio driver does - and else at the
         engine's period, the engine converting the rate (OpenShared): at another rate, on a Windows before 10, or where
-        the driver refuses the small period, on a fresh client, since a refused initialise may leave one unusable.
+        the driver refuses the small period, on a fresh client, since a refused initialize may leave one unusable.
         @param endpoint  the endpoint
         @param block     the block asked for, in frames; 0 for the driver's smallest
         @param side      the side, its client activated
@@ -856,7 +870,7 @@ class WasapiSystem final : public AudioSystem
         return true;
     }
 
-    /** A side initialised in shared mode at rate_ in float, the engine converting where the endpoint runs at another
+    /** A side initialized in shared mode at rate_ in float, the engine converting where the endpoint runs at another
         rate.
         @param endpoint  the endpoint
         @param side      the side, its client activated
@@ -878,9 +892,9 @@ class WasapiSystem final : public AudioSystem
     /** Raw mode asked of `client`, where this Windows and this driver offer it: the stream then runs with none of
         the engine's own effects in its path. Worth asking for at the driver's small periods, since the effects chain
        both adds latency of its own and holds the engine's period up, and nothing in a guitar amplifier wants Windows to
-        process its sound. It must be asked before the stream is initialised, which is the only time the property may
+        process its sound. It must be asked before the stream is initialized, which is the only time the property may
         be set, and a refusal is no reason not to open: the stream simply runs with the effects, as it did before.
-        @param client  the client, not yet initialised */
+        @param client  the client, not yet initialized */
     static void AskForRawMode(ComPtr<IAudioClient> &client) noexcept
     {
         ComPtr<IAudioClient2> client2;
@@ -899,7 +913,7 @@ class WasapiSystem final : public AudioSystem
     /** `side` opened at whatever period and format the engine is already running, on a client of its own. Where
         another program holds the engine, a stream that asks for a period or a format of its own is refused outright
         rather than mixed in, and this is the way to open anyway: a block the person did not choose is better than no
-        sound, and Format() reports what they were given rather than what they asked for. A failed initialise may
+        sound, and Format() reports what they were given rather than what they asked for. A failed initialize may
         leave a client unusable, so this activates a fresh one rather than asking the refused one again.
         @param endpoint  the render endpoint
         @param side      the side, its client replaced
@@ -953,13 +967,13 @@ class WasapiSystem final : public AudioSystem
         return true;
     }
 
-    /** A side initialised through IAudioClient3 at the driver's period that holds `block`, in the endpoint's mix
+    /** A side initialized through IAudioClient3 at the driver's period that holds `block`, in the endpoint's mix
         format.
         @param endpoint  the endpoint
         @param block     the block asked for, in frames
         @param side      the side, its client activated
         @param why       set to what went wrong
-        @return          true when it initialised */
+        @return          true when it initialized */
     static bool OpenLowLatency(const Endpoint &endpoint, int block, Side &side, std::string &why)
     {
         ComPtr<IAudioClient3> client3;
@@ -1017,13 +1031,13 @@ class WasapiSystem final : public AudioSystem
         return true;
     }
 
-    /** A side initialised in exclusive mode at rate_, in the best encoding the device takes, at the period that holds
+    /** A side initialized in exclusive mode at rate_, in the best encoding the device takes, at the period that holds
         `block` - the device's minimum or more - aligned as the device asks.
         @param endpoint  the endpoint
         @param block     the block asked for, in frames; 0 for the device's default period
         @param side      the side, its client activated
         @param why       set to what went wrong
-        @return          true when it initialised */
+        @return          true when it initialized */
     bool OpenExclusive(const Endpoint &endpoint, int block, Side &side, std::string &why)
     {
         std::optional<WAVEFORMATEXTENSIBLE> chosen;
@@ -1057,7 +1071,7 @@ class WasapiSystem final : public AudioSystem
         if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED)
         {
             // The device rounds the period to an alignment of its own: the buffer it would give says the period it
-            // takes, and a fresh client is initialised at that.
+            // takes, and a fresh client is initialized at that.
             UINT32 aligned = 0;
             side.client->GetBufferSize(&aligned);
             duration    = wasapi::HundredsOfNanoseconds(static_cast<int>(aligned), rate_);
@@ -1079,7 +1093,7 @@ class WasapiSystem final : public AudioSystem
     }
 
     /** A side's period event made and handed to its client.
-        @param side  the side, initialised event-driven
+        @param side  the side, initialized event-driven
         @return      the result */
     static HRESULT Events(Side &side)
     {
@@ -1091,7 +1105,7 @@ class WasapiSystem final : public AudioSystem
         return side.client->SetEventHandle(side.event);
     }
 
-    /** A side's buffer and latency read once it is initialised.
+    /** A side's buffer and latency read once it is initialized.
         @param side  the side */
     void Measure(Side &side) const
     {
@@ -1145,8 +1159,10 @@ class WasapiSystem final : public AudioSystem
             callback->StreamThreadStarted();
         }
         ring_.Clear();
-        last_play_    = 0;
-        pending_xrun_ = false;
+        last_play_      = 0;
+        pending_xrun_   = false;
+        frames_written_ = 0;
+        underruns_.Restart(); // Stop resets the client, so its position starts again from 0
 
         HRESULT hr = Prime();
         if (SUCCEEDED(hr) && in_.client != nullptr)
@@ -1179,6 +1195,10 @@ class WasapiSystem final : public AudioSystem
         if (SUCCEEDED(hr))
         {
             hr = out_.render->ReleaseBuffer(static_cast<UINT32>(frames), AUDCLNT_BUFFERFLAGS_SILENT);
+        }
+        if (SUCCEEDED(hr))
+        {
+            frames_written_ += frames;
         }
         return hr;
     }
@@ -1290,12 +1310,23 @@ class WasapiSystem final : public AudioSystem
                 return S_OK; // full: the next event
             }
         }
-        // WASAPI tells a render stream of no underrun; what one is - a callback that overran, a thread held off - is a
-        // period event come late, past two and a half periods after the last, which loses the device a period or more.
-        const std::int64_t now = NowNanoseconds();
-        xrun                   = xrun || (last_play_ != 0 && now - last_play_ > late_after_);
-        last_play_             = now;
-        pending_xrun_          = false;
+        // WASAPI tells a render stream of no underrun. The device's clock does: its position past the frames written
+        // is the device run dry (wasapi::RenderUnderruns) - not a long wait between two events, which a driver that
+        // fires them in bursts makes many times a second with its buffer full. Without a clock, a period event past
+        // two and a half periods after the last stands in.
+        const std::int64_t now      = NowNanoseconds();
+        UINT64             position = 0;
+        if (out_.clock != nullptr && SUCCEEDED(out_.clock->GetPosition(&position, nullptr)))
+        {
+            const std::int64_t played = wasapi::FramesAt(position, out_.clock_hertz, rate_);
+            xrun                      = underruns_.Passed(played, frames_written_) || xrun;
+        }
+        else if (out_.clock == nullptr)
+        {
+            xrun = xrun || (last_play_ != 0 && now - last_play_ > late_after_);
+        }
+        last_play_    = now;
+        pending_xrun_ = false;
         // Each channel's frames where the channel before's end, the layout every API's callback hands the engine.
         for (int c = 0; c < input_count_; ++c)
         {
@@ -1327,6 +1358,10 @@ class WasapiSystem final : public AudioSystem
         else
         {
             hr = out_.render->ReleaseBuffer(static_cast<UINT32>(frames), AUDCLNT_BUFFERFLAGS_SILENT);
+        }
+        if (SUCCEEDED(hr))
+        {
+            frames_written_ += frames;
         }
         return hr;
     }
@@ -1371,6 +1406,8 @@ class WasapiSystem final : public AudioSystem
     mutable std::mutex           error_mutex_;       ///< guards `last_error_`
     std::string                  last_error_;        ///< the last error, for a person to read
     std::thread                  thread_;            ///< the stream's thread, from Start until Stop
+    std::int64_t                 frames_written_{0}; ///< frames released to the render buffer since the start
+    wasapi::RenderUnderruns      underruns_;         ///< the render side's underruns, told by its clock
 };
 } // namespace
 

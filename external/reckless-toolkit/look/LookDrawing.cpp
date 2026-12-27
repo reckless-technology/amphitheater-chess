@@ -118,7 +118,7 @@ const std::vector<gfx::Image> &KnobStrip::FramesAtSize(int pixels)
 
 void KnobStrip::Draw(gfx::Canvas &c, gfx::RectI area, float angle, float side)
 {
-    const auto centre = area.ToFloat().Reduced(4.0f).Centre();
+    const auto center = area.ToFloat().Reduced(4.0f).Centre();
 
     // The frames are scaled once per physical size, so a HiDPI display gets the detail it can show; the sizes drawn at
     // another scale - the window's last zoom - are let go, a zoom moving the scale by far more than its rounding.
@@ -138,7 +138,7 @@ void KnobStrip::Draw(gfx::Canvas &c, gfx::RectI area, float angle, float side)
 
     c.SetResampling(gfx::Resampling::kHigh);
     c.SetOpacity(1.0f);
-    c.DrawImage(frames[static_cast<std::size_t>(index)], gfx::RectF(side, side).WithCentre(centre));
+    c.DrawImage(frames[static_cast<std::size_t>(index)], gfx::RectF(side, side).WithCentre(center));
 }
 
 // ---- The company mark ------------------------------------------------------------------------------------------
@@ -169,12 +169,12 @@ void CompanyMark::Draw(gfx::Canvas &c, gfx::RectF cell) const
 
 // ---- The legend plate and the button ---------------------------------------------------------------------------
 
-void FillDropShadow(gfx::Canvas &c, gfx::RectI target, gfx::Color colour, int radius, gfx::PointI offset)
+void FillDropShadow(gfx::Canvas &c, gfx::RectI target, gfx::Color color, int radius, gfx::PointI offset)
 {
-    gfx::Gradient ramp{colour, {}, colour.WithAlpha(0.0f), {}, false, {}};
+    gfx::Gradient ramp{color, {}, color.WithAlpha(0.0f), {}, false, {}};
     for (float i = 0.05f; i < 1.0f; i += 0.1f)
     {
-        ramp.stops.emplace_back(static_cast<float>(1.0 - i), colour.WithMultipliedAlpha(i * i));
+        ramp.stops.emplace_back(static_cast<float>(1.0 - i), color.WithMultipliedAlpha(i * i));
     }
 
     const float radius_inset    = static_cast<float>(radius) / 2.0f;
@@ -182,7 +182,7 @@ void FillDropShadow(gfx::Canvas &c, gfx::RectI target, gfx::Color colour, int ra
     const auto  area =
         target.ToFloat().Reduced(radius_inset).Translated(static_cast<float>(offset.x), static_cast<float>(offset.y));
 
-    // One piece: the ramp from `centre` to `edge`, each given as shares of the piece's width and height.
+    // One piece: the ramp from `center` to `edge`, each given as shares of the piece's width and height.
     const auto piece = [&](gfx::RectF section, bool corner, float centre_x, float centre_y, float edge_x,
                            float edge_y) {
         ramp.start  = {section.x() + section.width() * centre_x, section.y() + section.height() * centre_y};
@@ -203,7 +203,7 @@ void FillDropShadow(gfx::Canvas &c, gfx::RectI target, gfx::Color colour, int ra
     piece(r.RemoveFromLeft(expanded_radius), false, 1.0f, 0.0f, 0.0f, 0.0f);
     piece(r.RemoveFromRight(expanded_radius), false, 0.0f, 0.0f, 1.0f, 0.0f);
 
-    c.SetColor(colour);
+    c.SetColor(color);
     c.FillRect(area);
 }
 
@@ -261,7 +261,7 @@ void DrawPlateLamp(gfx::Canvas &c, gfx::RectI bounds, bool lit)
     if (lit)
     {
         // The glow on the plate round the lens, as a lit indicator throws it: two rings, fading out; then the lens
-        // hot at its centre and amber to its rim, a lamp seen through coloured glass.
+        // hot at its center and amber to its rim, a lamp seen through colored glass.
         c.SetColor(colors::kAmber.WithAlpha(0.22f));
         c.FillEllipse(lens.Expanded(0.6f * kPlateLampDiameter));
         c.SetColor(colors::kAmber.WithAlpha(0.45f));
@@ -283,7 +283,7 @@ void DrawPlateLamp(gfx::Canvas &c, gfx::RectI bounds, bool lit)
     c.DrawEllipse(lens.Expanded(0.5f), 1.0f);
 }
 
-void DrawGear(gfx::Canvas &c, gfx::RectF area, gfx::Color colour)
+void DrawGear(gfx::Canvas &c, gfx::RectF area, gfx::Color color)
 {
     // Eight teeth, each a trapezoid narrower at its tip than at its root, the root circle between them and a bore of
     // a third of the gear's radius; the bore's outline runs the other way round, so the non-zero rule leaves it open.
@@ -294,10 +294,10 @@ void DrawGear(gfx::Canvas &c, gfx::RectF area, gfx::Color colour)
     constexpr float kTipWidth  = 0.40f; // and at its tip
     constexpr int   kBoreSteps = 24;
     const float     r          = 0.5f * std::min(area.width(), area.height());
-    const auto      centre     = area.Centre();
+    const auto      center     = area.Centre();
     const float     pitch      = 2.0f * std::numbers::pi_v<float> / static_cast<float>(kTeeth);
     const auto      at         = [&](float angle, float radius) {
-        return gfx::PointF{centre.x + radius * std::sin(angle), centre.y - radius * std::cos(angle)};
+        return gfx::PointF{center.x + radius * std::sin(angle), center.y - radius * std::cos(angle)};
     };
     gfx::Path gear;
     for (int i = 0; i < kTeeth; ++i)
@@ -327,7 +327,7 @@ void DrawGear(gfx::Canvas &c, gfx::RectF area, gfx::Color colour)
             at(-2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / static_cast<float>(kBoreSteps), kBore * r));
     }
     gear.Close();
-    c.SetColor(colour);
+    c.SetColor(color);
     c.FillPath(gear);
 }
 
@@ -337,7 +337,7 @@ void DrawGear(gfx::Canvas &c, gfx::RectF area, gfx::Color colour)
 void DrawTitle(gfx::Canvas &c, std::string_view title, gfx::RectI header_content, gfx::Color ink,
                std::string_view version, std::string_view badge, gfx::Color badge_colour)
 {
-    // One row, as tall as the title font, centred on the header's height and flush with the header content's
+    // One row, as tall as the title font, centered on the header's height and flush with the header content's
     // left. The title takes the whole row, with the ellipsis off, so nothing measures it and nothing can trim it.
     const auto title_font = gfx::Font(kTitleFontSize * kTextScale).Bold();
     const int  title_rows = gfx::RoundToInt(title_font.height);
@@ -347,12 +347,12 @@ void DrawTitle(gfx::Canvas &c, std::string_view title, gfx::RectI header_content
     c.SetFont(title_font);
     c.DrawText(title, row.ToFloat(), gfx::Justify::kCentredLeft, false);
 
-    if (version.empty())
+    if (version.empty() && badge.empty())
     {
         return;
     }
 
-    // The stamp follows the title on its row. The two fonts are centred on the same row, so their baselines
+    // The stamp follows the title on its row. The two fonts are centered on the same row, so their baselines
     // differ by half the difference of their (ascent - descent); the stamp's row is shifted by that so the
     // figures stand on the title's line rather than floating above it.
     const auto  version_font = gfx::Font(kVersionFontSize * kTextScale);
@@ -361,22 +361,42 @@ void DrawTitle(gfx::Canvas &c, std::string_view title, gfx::RectI header_content
         0.5f * ((c.Ascent(title_font) - c.Descent(title_font)) - (c.Ascent(version_font) - c.Descent(version_font)));
     const auto stamp_row =
         row.WithTrimmedLeft(title_width + kVersionGap).Translated(0, gfx::RoundToInt(baseline_shift));
-    c.SetColor(ink.WithAlpha(0.35f));
-    c.SetFont(version_font);
-    c.DrawText(version, stamp_row.ToFloat(), gfx::Justify::kCentredLeft, false);
+    int version_width = 0;
+    if (!version.empty())
+    {
+        c.SetColor(ink.WithAlpha(0.35f));
+        c.SetFont(version_font);
+        c.DrawText(version, stamp_row.ToFloat(), gfx::Justify::kCentredLeft, false);
+        version_width = static_cast<int>(std::ceil(c.TextWidth(version_font, version))) + kVersionGap;
+    }
 
     if (badge.empty())
     {
         return;
     }
-    // The badge follows the stamp on the same line, bold and at full strength, where the eye that reads the version
-    // finds it.
-    const auto badge_font    = version_font.Bold();
-    const int  version_width = static_cast<int>(std::ceil(c.TextWidth(version_font, version)));
+    // The badge follows the stamp on the same line - or the title, where the stamp is left out - bold and at full
+    // strength, where the eye that reads the version finds it.
     c.SetColor(badge_colour);
-    c.SetFont(badge_font);
-    c.DrawText(badge, stamp_row.WithTrimmedLeft(version_width + kVersionGap).ToFloat(), gfx::Justify::kCentredLeft,
-               false);
+    c.SetFont(version_font.Bold());
+    c.DrawText(badge, stamp_row.WithTrimmedLeft(version_width).ToFloat(), gfx::Justify::kCentredLeft, false);
+}
+
+int TitleRight(gfx::Canvas &c, std::string_view title, gfx::RectI header_content, std::string_view version,
+               std::string_view badge)
+{
+    // The sums DrawTitle makes, one for one: the title's width, the gap, the stamp, the gap, the badge.
+    const auto title_font   = gfx::Font(kTitleFontSize * kTextScale).Bold();
+    const auto version_font = gfx::Font(kVersionFontSize * kTextScale);
+    int        right        = header_content.x() + static_cast<int>(std::ceil(c.TextWidth(title_font, title)));
+    if (!version.empty())
+    {
+        right += kVersionGap + static_cast<int>(std::ceil(c.TextWidth(version_font, version)));
+    }
+    if (!badge.empty())
+    {
+        right += kVersionGap + static_cast<int>(std::ceil(c.TextWidth(version_font.Bold(), badge)));
+    }
+    return right;
 }
 
 void DrawHeader(gfx::Canvas &c, const CompanyMark &mark, gfx::RectI header, std::string_view title,
@@ -424,6 +444,61 @@ void DrawLamp(gfx::Canvas &c, gfx::RectI header, double glow, gfx::Color accent,
     c.DrawEllipse(lamp, 1.0f);
 }
 
+gfx::Color WithHsvValue(gfx::Color color, double value) noexcept
+{
+    const double target  = std::clamp(value, 0.0, 1.0) * 255.0;
+    const double largest = std::max({color.red(), color.green(), color.blue()});
+    const auto   scaled  = [&](std::uint8_t channel) {
+        return static_cast<std::uint8_t>(std::lround(largest > 0.0 ? channel * target / largest : target));
+    };
+    return gfx::Color::FromRgb(scaled(color.red()), scaled(color.green()), scaled(color.blue()));
+}
+
+namespace
+{
+/** The two-stroke rim round `shape`: two strokes of the style's width abutting on its edge, the light one just outside
+   and the dark one just inside, so each stays a whole pixel wide where the edge falls on a pixel boundary.
+    @param c      the canvas
+    @param shape  the ellipse's bounds
+    @param style  the rim pair */
+void DrawLegibleRim(gfx::Canvas &c, gfx::RectF shape, const LegibleLampStyle &style)
+{
+    c.SetColor(style.rim_light);
+    c.DrawEllipse(shape.Expanded(0.5f * style.rim_width), style.rim_width);
+    c.SetColor(style.rim_dark);
+    c.DrawEllipse(shape.Expanded(-0.5f * style.rim_width), style.rim_width);
+}
+
+/** The bright center of a lit lamp: a third of its size, its alpha following the glow.
+    @param c      the canvas
+    @param shape  the ellipse's bounds
+    @param style  the style, whose center may be none
+    @param glow   the glow, 0 to 1 */
+void DrawLegibleCenter(gfx::Canvas &c, gfx::RectF shape, const LegibleLampStyle &style, float glow)
+{
+    if (style.lit_center && glow > 0.0f)
+    {
+        c.SetColor(style.lit_center->WithAlpha(glow));
+        c.FillEllipse(gfx::RectF(shape.width() / 3.0f, shape.height() / 3.0f).WithCentre(shape.Centre()));
+    }
+}
+} // namespace
+
+void DrawLegibleLamp(gfx::Canvas &c, gfx::RectI header, double glow, gfx::Color accent, const LegibleLampStyle &style)
+{
+    // The same jewel as DrawLamp: trimmed off the right edge so the glow stays clear of the corner screw.
+    const auto  lamp = LampStrip(header).WithTrimmedRight(28).ToFloat().Reduced(18.0f, 16.0f);
+    const float lit  = static_cast<float>(std::clamp(glow, 0.0, 1.0));
+    const auto  full = WithHsvValue(accent, 1.0);
+
+    c.SetColor(full.WithAlpha(0.10f + 0.35f * lit));
+    c.FillEllipse(lamp.Expanded(9.0f * lit + 3.0f));
+    c.SetColor(WithHsvValue(accent, style.unlit_value).InterpolatedWith(full, lit));
+    c.FillEllipse(lamp);
+    DrawLegibleCenter(c, lamp, style, lit);
+    DrawLegibleRim(c, lamp, style);
+}
+
 // ---- The indicators --------------------------------------------------------------------------------------------
 
 float IndicatorFloor(gfx::RectI cell, int tube_height) noexcept
@@ -442,21 +517,72 @@ void DrawLedCell(gfx::Canvas &c, gfx::RectI cell, std::string_view caption, gfx:
     const auto  led =
         gfx::RectF(kLensSize, kLensSize).WithCentre({cell.ToFloat().CentreX(), floor - 1.0f - 0.5f * kLensSize});
     // Unlit, the lens is the dark glass alone; the first hint of glow tints it and the rest brightens it.
-    const auto colour = lit_amount > 0.0f ? dark.InterpolatedWith(lit, 0.3f + 0.7f * lit_amount) : dark;
+    const auto color = lit_amount > 0.0f ? dark.InterpolatedWith(lit, 0.3f + 0.7f * lit_amount) : dark;
     if (lit_amount > 0.0f)
     {
         c.SetColor(lit.WithAlpha(0.35f * lit_amount));
         c.FillEllipse(led.Expanded(3.0f + 3.0f * lit_amount));
     }
-    c.SetGradient(gfx::Gradient{colour.Brighter(0.6f),
+    c.SetGradient(gfx::Gradient{color.Brighter(0.6f),
                                 {led.x() + 3.0f, led.y() + 3.0f},
-                                colour.Darker(0.4f),
+                                color.Darker(0.4f),
                                 {led.right(), led.bottom()},
                                 true,
                                 {}});
     c.FillEllipse(led);
     c.SetColor(colors::kLensRim);
     c.DrawEllipse(led.Expanded(1.0f), 1.5f);
+    DrawIndicatorCaption(c, cell, static_cast<int>(floor) + kIndicatorCaptionGap, caption);
+}
+
+void DrawLegibleLedCell(gfx::Canvas &c, gfx::RectI cell, std::string_view caption, gfx::Color lit, double glow,
+                        const LegibleLampStyle &style, int tube_height)
+{
+    const float lit_amount = static_cast<float>(std::clamp(glow, 0.0, 1.0));
+    const float floor      = IndicatorFloor(cell, tube_height);
+    const auto  led =
+        gfx::RectF(kLensSize, kLensSize).WithCentre({cell.ToFloat().CentreX(), floor - 1.0f - 0.5f * kLensSize});
+    const auto full = WithHsvValue(lit, 1.0);
+    if (lit_amount > 0.0f)
+    {
+        c.SetColor(full.WithAlpha(0.35f * lit_amount));
+        c.FillEllipse(led.Expanded(3.0f + 3.0f * lit_amount));
+    }
+    c.SetColor(WithHsvValue(lit, style.unlit_value).InterpolatedWith(full, lit_amount));
+    c.FillEllipse(led);
+    DrawLegibleCenter(c, led, style, lit_amount);
+    DrawLegibleRim(c, led, style);
+    DrawIndicatorCaption(c, cell, static_cast<int>(floor) + kIndicatorCaptionGap, caption);
+}
+
+void DrawShadedLedCell(gfx::Canvas &c, gfx::RectI cell, std::string_view caption, gfx::Color lit, double glow,
+                       const ShadedLensStyle &style, int tube_height)
+{
+    const float lit_amount = static_cast<float>(std::clamp(glow, 0.0, 1.0));
+    const float floor      = IndicatorFloor(cell, tube_height);
+    const auto  led =
+        gfx::RectF(kLensSize, kLensSize).WithCentre({cell.ToFloat().CentreX(), floor - 1.0f - 0.5f * kLensSize});
+    const auto color =
+        lit_amount > 0.0f ? style.unlit_glass.InterpolatedWith(lit, 0.3f + 0.7f * lit_amount) : style.unlit_glass;
+    if (lit_amount > 0.0f)
+    {
+        c.SetColor(lit.WithAlpha(0.35f * lit_amount));
+        c.FillEllipse(led.Expanded(3.0f + 3.0f * lit_amount));
+    }
+    c.SetGradient(gfx::Gradient{color.Brighter(style.highlight),
+                                {led.x() + 3.0f, led.y() + 3.0f},
+                                color.Darker(style.shade),
+                                {led.right(), led.bottom()},
+                                true,
+                                {}});
+    c.FillEllipse(led);
+    c.SetColor(style.rim);
+    c.DrawEllipse(led.Expanded(0.5f * style.rim_width), style.rim_width);
+    if (style.outline_width > 0.0f)
+    {
+        c.SetColor(style.outline);
+        c.DrawEllipse(led.Expanded(style.rim_width + 0.5f * style.outline_width), style.outline_width);
+    }
     DrawIndicatorCaption(c, cell, static_cast<int>(floor) + kIndicatorCaptionGap, caption);
 }
 
@@ -467,7 +593,7 @@ void DrawTubeCell(gfx::Canvas &c, gfx::RectI cell, std::string_view caption, Tub
     const auto  part       = glyph.bounds(); // in millimetres
     const float lit_amount = static_cast<float>(std::clamp(glow, 0.0, 1.0));
 
-    // The tube stands on the indicators' floor, tube_height under the cell's top, centred: the EL34 the full
+    // The tube stands on the indicators' floor, tube_height under the cell's top, centered: the EL34 the full
     // height, the 12AX7 - half its size in life - at kSmallTubeShare of it, so a preamp tube reads as the smaller
     // beside a power tube and both stay legible at 36 px; its width follows the part's proportions. The caption's
     // row is under the floor, the same row an LED's caption takes (DrawLedCell).
@@ -482,7 +608,7 @@ void DrawTubeCell(gfx::Canvas &c, gfx::RectI cell, std::string_view caption, Tub
     const auto heater = fit.heater;
 
     // The halo behind the envelope grows with the glow; unlit there is none. It is light, not a sticker: a radial
-    // gradient from the heater, the accent at the centre and nothing left by a little over half a tube's height
+    // gradient from the heater, the accent at the center and nothing left by a little over half a tube's height
     // out (more as the glow grows), so it fades into the panel the way a lamp's light does.
     if (lit_amount > 0.0f)
     {

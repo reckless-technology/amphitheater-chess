@@ -107,7 +107,7 @@ constexpr WPARAM kFrameRuns = 1;
 constexpr UINT kDisplayClockGaveUpMessage = WM_APP + 20;
 
 /** How long the display clock's thread waits for its timer before looking again: a net under a wait that should
-    always end at the due time, so that a machine coming back from sleep with a timer that never signalled reads the
+    always end at the due time, so that a machine coming back from sleep with a timer that never signaled reads the
     compositor again rather than sitting there. It is not a frame period and nothing is paced by it. */
 constexpr DWORD kClockWaitsAtMostMilliseconds = 1000;
 
@@ -1115,7 +1115,7 @@ class WinSurface : public view::Host
         {
             region_.Add(pixels);
         }
-        check_.Asked(pixels);
+        check_.Asked(pixels, counts_);
         gate_.RequestDraw();
         if (!gate_.MayDraw())
         {
@@ -1751,6 +1751,7 @@ class WinSurface : public view::Host
             return false;
         }
         gpu_ = std::move(made.presenter);
+        gpu_->SetCache(gpu_cache_);
         gpu_->SetFullScreen(is_full_screen_);
         drawing_.drawing = Drawing::kGpu;
         drawing_.why     = DrawingFallback::kNone;
@@ -1810,6 +1811,7 @@ class WinSurface : public view::Host
     sk_sp<SkSurface>              surface_; ///< Skia's surface the tree is drawn into: over the raster, or on the GPU.
     /** The back end the GPU was asked for with, to make it again with when it is lost; null until a product asks. */
     const GpuBackend     *gpu_backend_{nullptr};
+    GpuCacheRequest       gpu_cache_;   ///< the cache the product asked for, put on each presenter made.
     DrawingState          drawing_{};   ///< what the window draws with, and why where it fell back.
     std::function<void()> frame_;       ///< the frame callback, run on the frame timer; may be empty.
     VisibilityGate        gate_;        ///< whether the window may draw and be given frames (window/VisibilityGate.h).
@@ -2370,10 +2372,13 @@ class WinChildWindow final : public ChildWindow, public WinSurface
         }
         if (gpu_ && request.gpu_backend == gpu_backend_)
         {
-            return DrawingNow(); // asked again for what it has
+            gpu_cache_ = GpuCacheOf(request);
+            gpu_->SetCache(gpu_cache_); // asked again for what it has, with the cache's numbers as now asked
+            return DrawingNow();
         }
         LetGoOfTheGpu(DrawingFallback::kNotAsked);
         gpu_backend_           = request.gpu_backend;
+        gpu_cache_             = GpuCacheOf(request);
         drawing_.contexts_lost = 0;
         drawing_.renderer.clear();
         MakeGpu();
@@ -2431,7 +2436,7 @@ class WinChildWindow final : public ChildWindow, public WinSurface
         return ModeHertzOf(reading);
     }
 
-    /** Visible with every window above it, and its top-level window not minimised.
+    /** Visible with every window above it, and its top-level window not minimized.
         @return true when the window shows */
     bool Showing() const override
     {
