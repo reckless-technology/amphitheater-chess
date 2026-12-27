@@ -207,8 +207,8 @@ echo "Reckless Amphitheater: $([ "$check" = 1 ] && echo checking || echo 'settin
 
 local_bin="$HOME/.local/bin"
 case "$os" in
-    Linux) linux_base build-essential cmake ninja-build gdb curl git pkg-config libx11-dev libfreetype-dev \
-        libfontconfig1-dev xvfb xauth ;;
+    Linux) linux_base build-essential cmake ninja-build gdb curl git pkg-config libx11-dev libxext-dev \
+        libxpresent-dev libfreetype-dev libfontconfig1-dev xvfb xauth ;;
     Darwin) macos_base; have brew && brew_packages cmake ninja ;;
     *) echo "unsupported system: $os (tools/setup-dev.ps1 is the Windows script)" >&2; exit 2 ;;
 esac
